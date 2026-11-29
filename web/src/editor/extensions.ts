@@ -1,12 +1,17 @@
+import { type CommandProps, isNodeActive, isNodeSelection } from "@tiptap/core"
 import CodeBlockLowlight from "@tiptap/extension-code-block-lowlight"
-import { isNodeSelection } from "@tiptap/core"
 import Image from "@tiptap/extension-image"
 import Placeholder from "@tiptap/extension-placeholder"
-import { Table, createTable } from "@tiptap/extension-table"
+import { createTable, Table } from "@tiptap/extension-table"
 import TableRow from "@tiptap/extension-table-row"
 import TaskItem from "@tiptap/extension-task-item"
 import TaskList from "@tiptap/extension-task-list"
-import { TextSelection } from "@tiptap/pm/state"
+import type { Node as ProseMirrorNode } from "@tiptap/pm/model"
+import {
+  type EditorState,
+  NodeSelection,
+  TextSelection
+} from "@tiptap/pm/state"
 import { ReactNodeViewRenderer } from "@tiptap/react"
 import StarterKit from "@tiptap/starter-kit"
 import { insertBlockAfterNodeSelection } from "@/editor/block-insert"
@@ -20,8 +25,8 @@ import {
   WikiTextStyle
 } from "@/editor/colors/extensions"
 import { WikiExcalidraw } from "@/editor/excalidraw/extension"
-import { WikiHtmlEmbed } from "@/editor/htmlEmbed/extension"
 import { WikiFontSize } from "@/editor/font-size/extensions"
+import { WikiHtmlEmbed } from "@/editor/htmlEmbed/extension"
 import { ImageBlock } from "@/editor/ImageBlock"
 import { imageWidth } from "@/editor/image-attributes"
 import { lowlight } from "@/editor/lowlight"
@@ -36,6 +41,106 @@ function stopForInteractive({ event }: { event: Event }): boolean {
   const target = event.target
   if (!(target instanceof HTMLElement)) return false
   return Boolean(target.closest("button, input, a, select, [data-code-header]"))
+}
+
+/** 找到当前选区所在的代码块：NodeSelection 直接取，否则从选区锚点向上找。 */
+function codeBlockRangeAt(state: EditorState): {
+  node: ProseMirrorNode
+  from: number
+  to: number
+} | null {
+  const codeBlock = state.schema.nodes.codeBlock
+  if (!codeBlock) return null
+  const { selection } = state
+  if (selection instanceof NodeSelection && selection.node.type === codeBlock) {
+    return { node: selection.node, from: selection.from, to: selection.to }
+  }
+  const $from = selection.$from
+  for (let depth = $from.depth; depth > 0; depth -= 1) {
+    const node = $from.node(depth)
+    if (node.type === codeBlock) {
+      return { node, from: $from.before(depth), to: $from.after(depth) }
+    }
+  }
+  return null
+}
+
+/** 代码块 → 按行拆回段落（与「合并为单个代码块」互为逆操作）。 */
+function splitCodeBlockIntoParagraphs(
+  state: EditorState,
+  dispatch: CommandProps["dispatch"]
+): boolean {
+  const range = codeBlockRangeAt(state)
+  if (!range) return false
+  const paragraph = state.schema.nodes.paragraph
+  if (!paragraph) return false
+  if (dispatch) {
+    const paragraphs = range.node.textContent
+      .split("\n")
+      .map((line) =>
+        line.length
+          ? paragraph.create(null, state.schema.text(line))
+          : paragraph.create()
+      )
+    const tr = state.tr.replaceWith(range.from, range.to, paragraphs)
+    dispatch(
+      tr
+        .setSelection(TextSelection.near(tr.doc.resolve(range.from + 1)))
+        .scrollIntoView()
+    )
+  }
+  return true
+}
+
+/** 列表容器自身不成行：合并时下沉到每个列表项取一行。 */
+const LIST_CONTAINER_NAMES = new Set(["bulletList", "orderedList", "taskList"])
+
+/** 选区覆盖的逻辑块逐块取纯文本（每块一行）：段落/标题/列表项/引用等。 */
+function blockLines(doc: ProseMirrorNode, from: number, to: number): string[] {
+  const lines: string[] = []
+  doc.nodesBetween(from, to, (node) => {
+    if (LIST_CONTAINER_NAMES.has(node.type.name)) {
+      return true
+    }
+    if (
+      node.isTextblock ||
+      node.type.name === "listItem" ||
+      node.type.name === "blockquote"
+    ) {
+      lines.push(node.textContent)
+      return false
+    }
+    return true
+  })
+  return lines
+}
+
+/**
+ * 跨块选区 → 合并为单个代码块：各块纯文本以 \n 连接（行内标记剥除），
+ * 语言取默认（无语言），折叠属性取默认 null。
+ */
+function mergeBlocksIntoCodeBlock(
+  state: EditorState,
+  dispatch: CommandProps["dispatch"],
+  from: number,
+  to: number
+): boolean {
+  const codeBlock = state.schema.nodes.codeBlock
+  if (!codeBlock) return false
+  const text = blockLines(state.doc, from, to).join("\n")
+  if (dispatch) {
+    const node = codeBlock.create(
+      { language: null, collapsed: null },
+      text ? state.schema.text(text) : null
+    )
+    const tr = state.tr.replaceWith(from, to, node)
+    dispatch(
+      tr
+        .setSelection(TextSelection.near(tr.doc.resolve(from + 1)))
+        .scrollIntoView()
+    )
+  }
+  return true
 }
 
 /** 代码块：语言角标 + 复制按钮，编辑态与阅读态共用同一个 NodeView。 */
@@ -70,6 +175,40 @@ export const WikiCodeBlock = CodeBlockLowlight.extend({
     return ReactNodeViewRenderer(CodeBlockView, {
       stopEvent: stopForInteractive
     })
+  },
+  addCommands() {
+    const parent = this.parent?.() ?? {}
+    return {
+      ...parent,
+      toggleCodeBlock:
+        (attributes?: Record<string, unknown>) =>
+        ({ state, dispatch, commands }) => {
+          const codeBlock = state.schema.nodes.codeBlock
+          if (!codeBlock) return false
+
+          // 已在代码块内：拆回段落（与合并互为逆操作）
+          if (isNodeActive(state, codeBlock, attributes)) {
+            return splitCodeBlockIntoParagraphs(state, dispatch)
+          }
+
+          // 选区跨块且落在顶层：合并为单个代码块
+          const { selection } = state
+          if (!selection.empty) {
+            const range = selection.$from.blockRange(selection.$to)
+            if (range && range.depth === 0) {
+              return mergeBlocksIntoCodeBlock(
+                state,
+                dispatch,
+                range.start,
+                range.end
+              )
+            }
+          }
+
+          // 单块选区或嵌套位置：保持原生开关行为（单段落 ↔ 代码块）
+          return commands.toggleNode(this.name, "paragraph", attributes)
+        }
+    }
   },
   addProseMirrorPlugins() {
     return [

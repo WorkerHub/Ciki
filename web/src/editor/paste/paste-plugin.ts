@@ -59,6 +59,20 @@ export const ConfluencePaste = Extension.create<ConfluencePasteOptions>({
               return true
             }
 
+            // 光标在代码块内：一律按纯文本插入，换行原样保留为块内换行；
+            // 选区非空时 insertContent 会先替换选区。
+            if (editor.isActive("codeBlock")) {
+              editor
+                .chain()
+                .focus()
+                .insertContent({
+                  type: "text",
+                  text: data.getData("text/plain")
+                })
+                .run()
+              return true
+            }
+
             const html = data.getData("text/html")
             if (!html.trim()) return false
 
