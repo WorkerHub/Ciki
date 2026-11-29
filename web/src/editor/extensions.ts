@@ -157,7 +157,12 @@ function mergeRangeIntoCodeBlock(
   const startIndex = range.startIndex
   let endIndex = range.endIndex
 
-  // 全选会把文末的空占位段落一起选中，剔除它避免多一个尾随空行。
+  // 仅当原始选区覆盖 ≥2 个同级块时才合并；单块交给原生开关。
+  if (endIndex - startIndex < 2) {
+    return false
+  }
+
+  // 全选会把文末的空占位段落一起选中：只从文本/替换范围剔除，不参与块数判定。
   if (range.depth === 0) {
     while (
       endIndex > startIndex &&
@@ -166,10 +171,6 @@ function mergeRangeIntoCodeBlock(
     ) {
       endIndex -= 1
     }
-  }
-
-  if (endIndex - startIndex < 2) {
-    return false
   }
 
   const text = siblingLines(parent, startIndex, endIndex).join("\n")

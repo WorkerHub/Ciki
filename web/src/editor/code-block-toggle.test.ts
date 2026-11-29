@@ -190,4 +190,20 @@ describe("代码块合并与拆回", () => {
       text: "标题\n项目一\n项目二"
     })
   })
+
+  it("全选单个标题（含文末空占位段落）：恰好 1 个代码块，不生成空代码块", () => {
+    const editor = makeEditor("<h2>标题</h2>")
+    editor.commands.selectAll()
+    editor.chain().focus().toggleCodeBlock().run()
+
+    const doc = docJson(editor)
+    const codeBlocks = (doc.content ?? []).filter(
+      (node) => node.type === "codeBlock"
+    )
+    expect(codeBlocks).toHaveLength(1)
+    expect(codeBlocks[0]?.content?.[0]).toEqual({
+      type: "text",
+      text: "标题"
+    })
+  })
 })
