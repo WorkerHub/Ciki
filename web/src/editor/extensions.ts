@@ -1,12 +1,18 @@
+import { type CommandProps, isNodeActive, isNodeSelection } from "@tiptap/core"
 import CodeBlockLowlight from "@tiptap/extension-code-block-lowlight"
-import { isNodeSelection } from "@tiptap/core"
 import Image from "@tiptap/extension-image"
 import Placeholder from "@tiptap/extension-placeholder"
-import { Table, createTable } from "@tiptap/extension-table"
+import { createTable, Table } from "@tiptap/extension-table"
 import TableRow from "@tiptap/extension-table-row"
 import TaskItem from "@tiptap/extension-task-item"
 import TaskList from "@tiptap/extension-task-list"
-import { TextSelection } from "@tiptap/pm/state"
+import type { NodeRange, Node as ProseMirrorNode } from "@tiptap/pm/model"
+import {
+  type EditorState,
+  NodeSelection,
+  TextSelection,
+  type Transaction
+} from "@tiptap/pm/state"
 import { ReactNodeViewRenderer } from "@tiptap/react"
 import StarterKit from "@tiptap/starter-kit"
 import { insertBlockAfterNodeSelection } from "@/editor/block-insert"
@@ -20,8 +26,8 @@ import {
   WikiTextStyle
 } from "@/editor/colors/extensions"
 import { WikiExcalidraw } from "@/editor/excalidraw/extension"
-import { WikiHtmlEmbed } from "@/editor/htmlEmbed/extension"
 import { WikiFontSize } from "@/editor/font-size/extensions"
+import { WikiHtmlEmbed } from "@/editor/htmlEmbed/extension"
 import { ImageBlock } from "@/editor/ImageBlock"
 import { imageWidth } from "@/editor/image-attributes"
 import { lowlight } from "@/editor/lowlight"
@@ -36,6 +42,209 @@ function stopForInteractive({ event }: { event: Event }): boolean {
   const target = event.target
   if (!(target instanceof HTMLElement)) return false
   return Boolean(target.closest("button, input, a, select, [data-code-header]"))
+}
+
+/** 找到当前选区所在的代码块：NodeSelection 直接取，否则从选区锚点向上找。 */
+function codeBlockRangeAt(state: EditorState): {
+  node: ProseMirrorNode
+  from: number
+  to: number
+} | null {
+  const codeBlock = state.schema.nodes.codeBlock
+  if (!codeBlock) return null
+  const { selection } = state
+  if (selection instanceof NodeSelection && selection.node.type === codeBlock) {
+    return { node: selection.node, from: selection.from, to: selection.to }
+  }
+  const $from = selection.$from
+  for (let depth = $from.depth; depth > 0; depth -= 1) {
+    const node = $from.node(depth)
+    if (node.type === codeBlock) {
+      return { node, from: $from.before(depth), to: $from.after(depth) }
+    }
+  }
+  return null
+}
+
+/** 代码块 → 按行拆回段落（与「合并为单个代码块」互为逆操作）。 */
+function splitCodeBlockIntoParagraphs(
+  state: EditorState,
+  dispatch: CommandProps["dispatch"]
+): boolean {
+  const range = codeBlockRangeAt(state)
+  if (!range) return false
+  const paragraph = state.schema.nodes.paragraph
+  if (!paragraph) return false
+  if (dispatch) {
+    const paragraphs = range.node.textContent
+      .split("\n")
+      .map((line) =>
+        line.length
+          ? paragraph.create(null, state.schema.text(line))
+          : paragraph.create()
+      )
+    const tr = state.tr.replaceWith(range.from, range.to, paragraphs)
+    dispatch(
+      tr
+        .setSelection(TextSelection.near(tr.doc.resolve(range.from + 1)))
+        .scrollIntoView()
+    )
+  }
+  return true
+}
+
+/** 列表容器与引用块是容器：合并时下沉到内部块逐行取纯文本。 */
+const BLOCK_CONTAINER_NAMES = new Set([
+  "bulletList",
+  "orderedList",
+  "taskList",
+  "blockquote"
+])
+
+/** 单个块节点的纯文本行：列表/引用容器继续下沉到内部块。 */
+function nodeLines(node: ProseMirrorNode): string[] {
+  if (BLOCK_CONTAINER_NAMES.has(node.type.name)) {
+    const lines: string[] = []
+    node.forEach((child) => {
+      lines.push(...nodeLines(child))
+    })
+    return lines
+  }
+  return [node.textContent]
+}
+
+/** 选区覆盖的相邻同级块逐块取纯文本（每块一行）。 */
+function siblingLines(
+  parent: ProseMirrorNode,
+  startIndex: number,
+  endIndex: number
+): string[] {
+  const lines: string[] = []
+  for (let i = startIndex; i < endIndex; i += 1) {
+    lines.push(...nodeLines(parent.child(i)))
+  }
+  return lines
+}
+
+/** TrailingNode 在文末追加的空占位段落（Ctrl+A 全选会把它一起选进来）。 */
+function isTrailingEmptyParagraph(node: ProseMirrorNode): boolean {
+  return node.type.name === "paragraph" && node.childCount === 0
+}
+
+/** 把光标放进刚插入的代码块内部（保证「再点一次拆回」能命中代码块）。 */
+function setCursorInsideCodeBlock(tr: Transaction, pos: number): Transaction {
+  return tr
+    .setSelection(TextSelection.near(tr.doc.resolve(pos + 1)))
+    .scrollIntoView()
+}
+
+/**
+ * 选区覆盖 ≥2 个同级块时合并为单个代码块：各块纯文本以 \n 连接（行内标记剥除），
+ * 语言取默认（无语言），折叠属性取默认 null。
+ *
+ * 能直接在原地放代码块的父节点（文档、引用、表格单元格等）就地替换；
+ * 列表容器不允许代码块子节点，改为把整表替换成「剩余前段列表 + 代码块 + 剩余后段列表」。
+ */
+function mergeRangeIntoCodeBlock(
+  state: EditorState,
+  dispatch: CommandProps["dispatch"],
+  range: NodeRange
+): boolean {
+  const codeBlock = state.schema.nodes.codeBlock
+  if (!codeBlock) return false
+
+  const parent = range.parent
+  const startIndex = range.startIndex
+  let endIndex = range.endIndex
+
+  // 仅当原始选区覆盖 ≥2 个同级块时才合并；单块交给原生开关。
+  if (endIndex - startIndex < 2) {
+    return false
+  }
+
+  // 全选会把文末的空占位段落一起选中：只从文本/替换范围剔除，不参与块数判定。
+  if (range.depth === 0) {
+    while (
+      endIndex > startIndex &&
+      endIndex === parent.childCount &&
+      isTrailingEmptyParagraph(parent.child(endIndex - 1))
+    ) {
+      endIndex -= 1
+    }
+  }
+
+  const text = siblingLines(parent, startIndex, endIndex).join("\n")
+  const node = codeBlock.create(
+    { language: null, collapsed: null },
+    text ? state.schema.text(text) : null
+  )
+
+  if (parent.canReplaceWith(startIndex, endIndex, codeBlock)) {
+    const from = range.$from.posAtIndex(startIndex, range.depth)
+    const to = range.$from.posAtIndex(endIndex, range.depth)
+    if (dispatch) {
+      dispatch(
+        setCursorInsideCodeBlock(state.tr.replaceWith(from, to, node), from)
+      )
+    }
+    return true
+  }
+
+  if (BLOCK_CONTAINER_NAMES.has(parent.type.name)) {
+    return liftListItemsIntoCodeBlock(
+      state,
+      dispatch,
+      range,
+      startIndex,
+      endIndex,
+      node
+    )
+  }
+
+  return false
+}
+
+/** 列表容器内的同级项无法就地换代码块，整表替换并保留前后未选中的项。 */
+function liftListItemsIntoCodeBlock(
+  state: EditorState,
+  dispatch: CommandProps["dispatch"],
+  range: NodeRange,
+  startIndex: number,
+  endIndex: number,
+  codeBlockNode: ProseMirrorNode
+): boolean {
+  const list = range.parent
+  const listStart = range.$from.before(range.depth)
+  const listEnd = range.$to.after(range.depth)
+
+  const beforeItems: ProseMirrorNode[] = []
+  for (let i = 0; i < startIndex; i += 1) beforeItems.push(list.child(i))
+  const afterItems: ProseMirrorNode[] = []
+  for (let i = endIndex; i < list.childCount; i += 1)
+    afterItems.push(list.child(i))
+
+  const beforeList = beforeItems.length
+    ? list.type.create(list.attrs, beforeItems)
+    : null
+  const afterList = afterItems.length
+    ? list.type.create(list.attrs, afterItems)
+    : null
+
+  const content: ProseMirrorNode[] = []
+  if (beforeList) content.push(beforeList)
+  content.push(codeBlockNode)
+  if (afterList) content.push(afterList)
+
+  if (dispatch) {
+    const codeBlockPos = listStart + (beforeList ? beforeList.nodeSize : 0)
+    dispatch(
+      setCursorInsideCodeBlock(
+        state.tr.replaceWith(listStart, listEnd, content),
+        codeBlockPos
+      )
+    )
+  }
+  return true
 }
 
 /** 代码块：语言角标 + 复制按钮，编辑态与阅读态共用同一个 NodeView。 */
@@ -70,6 +279,35 @@ export const WikiCodeBlock = CodeBlockLowlight.extend({
     return ReactNodeViewRenderer(CodeBlockView, {
       stopEvent: stopForInteractive
     })
+  },
+  addCommands() {
+    const parent = this.parent?.() ?? {}
+    return {
+      ...parent,
+      toggleCodeBlock:
+        (attributes?: Record<string, unknown>) =>
+        ({ state, dispatch, commands }) => {
+          const codeBlock = state.schema.nodes.codeBlock
+          if (!codeBlock) return false
+
+          // 已在代码块内：拆回段落（与合并互为逆操作）
+          if (isNodeActive(state, codeBlock, attributes)) {
+            return splitCodeBlockIntoParagraphs(state, dispatch)
+          }
+
+          // 选区覆盖 ≥2 个同级块：合并为单个代码块（单个块交给下方原生开关）
+          const { selection } = state
+          if (!selection.empty) {
+            const range = selection.$from.blockRange(selection.$to)
+            if (range && mergeRangeIntoCodeBlock(state, dispatch, range)) {
+              return true
+            }
+          }
+
+          // 单块选区：保持原生开关行为（单段落 ↔ 代码块）
+          return commands.toggleNode(this.name, "paragraph", attributes)
+        }
+    }
   },
   addProseMirrorPlugins() {
     return [
