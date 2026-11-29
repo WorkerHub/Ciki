@@ -11,6 +11,7 @@ export function stripControlChars(value: string): string {
 export function cleanFilename(title: string, fallback = "untitled"): string {
   const stripped = stripControlChars(title)
     .replace(ILLEGAL_FILENAME_CHARS, "-")
+    .replace(/\s+/g, "-")
     .replace(/-{2,}/g, "-")
     .replace(/^[-.\s]+|[-.\s]+$/g, "")
   return stripped || fallback

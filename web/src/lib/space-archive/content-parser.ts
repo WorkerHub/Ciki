@@ -274,5 +274,20 @@ export function rewriteMarkdownForExport(
   if (!trimmedBody) {
     return `${titleHeader}\n`
   }
+  // 正文首个一级标题与页面标题同文时，不再重复追加首行标题，避免与正文 h1 重复
+  if (firstLevelOneHeading(trimmedBody) === pageTitle.trim()) {
+    return `${trimmedBody}\n`
+  }
   return `${titleHeader}\n\n${trimmedBody}\n`
+}
+
+/** 返回 Markdown 正文首个一级标题文本；无一级标题返回 null。 */
+function firstLevelOneHeading(markdown: string): string | null {
+  for (const line of markdown.split("\n")) {
+    const match = /^\s*#(?:\s+(.*?))?\s*$/.exec(line)
+    if (!match) continue
+    const text = (match[1] ?? "").replace(/\s+#+\s*$/, "").trim()
+    return text
+  }
+  return null
 }
