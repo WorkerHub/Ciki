@@ -113,7 +113,7 @@ describe("代码块合并与拆回", () => {
 
   it("单段落选区保持原生开关：点一次成单行代码块，再点一次回段落", () => {
     const editor = makeEditor("<p>单段</p>")
-    editor.commands.selectAll()
+    editor.commands.setTextSelection({ from: 1, to: 3 })
     editor.chain().focus().toggleCodeBlock().run()
 
     const code = codeBlockNode(editor)
@@ -121,5 +121,73 @@ describe("代码块合并与拆回", () => {
 
     editor.chain().focus().toggleCodeBlock().run()
     expect(paragraphTexts(editor)).toEqual(["单段"])
+  })
+
+  it("引用块内两段选区：合并为 1 个代码块（嵌在引用块内），每段一行", () => {
+    const editor = makeEditor("<blockquote><p>甲</p><p>乙</p></blockquote>")
+    editor.commands.setTextSelection({
+      from: 0,
+      to: editor.state.doc.content.size
+    })
+    editor.chain().focus().toggleCodeBlock().run()
+
+    const doc = docJson(editor)
+    const blockquote = doc.content?.find((node) => node.type === "blockquote")
+    const code = blockquote?.content?.find((node) => node.type === "codeBlock")
+    expect(code?.content?.[0]).toEqual({ type: "text", text: "甲\n乙" })
+    // 整篇只有这一个代码块
+    expect(
+      (doc.content ?? []).filter((node) => node.type === "codeBlock")
+    ).toHaveLength(0)
+  })
+
+  it("列表两项选区：合并为 1 个代码块，每项一行", () => {
+    const editor = makeEditor("<ul><li>一</li><li>二</li></ul>")
+    editor.commands.setTextSelection({
+      from: 0,
+      to: editor.state.doc.content.size
+    })
+    editor.chain().focus().toggleCodeBlock().run()
+
+    const code = codeBlockNode(editor)
+    expect(code?.content?.[0]).toEqual({ type: "text", text: "一\n二" })
+    expect(
+      (docJson(editor).content ?? []).filter(
+        (node) => node.type === "codeBlock"
+      )
+    ).toHaveLength(1)
+  })
+
+  it("列表部分项选区：只合并选中项，未选中项留在列表里", () => {
+    const editor = makeEditor("<ul><li>一</li><li>二</li><li>三</li></ul>")
+    // 选中 "二" 与 "三"（文本位置 8..14）
+    editor.commands.setTextSelection({ from: 8, to: 14 })
+    editor.chain().focus().toggleCodeBlock().run()
+
+    const doc = docJson(editor)
+    const list = doc.content?.find((node) => node.type === "bulletList")
+    const code = doc.content?.find((node) => node.type === "codeBlock")
+    expect(list?.content?.[0]?.content?.[0]?.content?.[0]).toEqual({
+      type: "text",
+      text: "一"
+    })
+    expect(code?.content?.[0]).toEqual({ type: "text", text: "二\n三" })
+    expect(
+      (doc.content ?? []).filter((node) => node.type === "codeBlock")
+    ).toHaveLength(1)
+  })
+
+  it("全选标题+列表：合并文本不包含尾随空行", () => {
+    const editor = makeEditor(
+      "<h2>标题</h2><ul><li>项目一</li><li>项目二</li></ul>"
+    )
+    editor.commands.selectAll()
+    editor.chain().focus().toggleCodeBlock().run()
+
+    const code = codeBlockNode(editor)
+    expect(code?.content?.[0]).toEqual({
+      type: "text",
+      text: "标题\n项目一\n项目二"
+    })
   })
 })

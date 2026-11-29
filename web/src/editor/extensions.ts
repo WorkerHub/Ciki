@@ -6,11 +6,12 @@ import { createTable, Table } from "@tiptap/extension-table"
 import TableRow from "@tiptap/extension-table-row"
 import TaskItem from "@tiptap/extension-task-item"
 import TaskList from "@tiptap/extension-task-list"
-import type { Node as ProseMirrorNode } from "@tiptap/pm/model"
+import type { NodeRange, Node as ProseMirrorNode } from "@tiptap/pm/model"
 import {
   type EditorState,
   NodeSelection,
-  TextSelection
+  TextSelection,
+  type Transaction
 } from "@tiptap/pm/state"
 import { ReactNodeViewRenderer } from "@tiptap/react"
 import StarterKit from "@tiptap/starter-kit"
@@ -92,52 +93,154 @@ function splitCodeBlockIntoParagraphs(
   return true
 }
 
-/** 列表容器自身不成行：合并时下沉到每个列表项取一行。 */
-const LIST_CONTAINER_NAMES = new Set(["bulletList", "orderedList", "taskList"])
+/** 列表容器与引用块是容器：合并时下沉到内部块逐行取纯文本。 */
+const BLOCK_CONTAINER_NAMES = new Set([
+  "bulletList",
+  "orderedList",
+  "taskList",
+  "blockquote"
+])
 
-/** 选区覆盖的逻辑块逐块取纯文本（每块一行）：段落/标题/列表项/引用等。 */
-function blockLines(doc: ProseMirrorNode, from: number, to: number): string[] {
+/** 单个块节点的纯文本行：列表/引用容器继续下沉到内部块。 */
+function nodeLines(node: ProseMirrorNode): string[] {
+  if (BLOCK_CONTAINER_NAMES.has(node.type.name)) {
+    const lines: string[] = []
+    node.forEach((child) => {
+      lines.push(...nodeLines(child))
+    })
+    return lines
+  }
+  return [node.textContent]
+}
+
+/** 选区覆盖的相邻同级块逐块取纯文本（每块一行）。 */
+function siblingLines(
+  parent: ProseMirrorNode,
+  startIndex: number,
+  endIndex: number
+): string[] {
   const lines: string[] = []
-  doc.nodesBetween(from, to, (node) => {
-    if (LIST_CONTAINER_NAMES.has(node.type.name)) {
-      return true
-    }
-    if (
-      node.isTextblock ||
-      node.type.name === "listItem" ||
-      node.type.name === "blockquote"
-    ) {
-      lines.push(node.textContent)
-      return false
-    }
-    return true
-  })
+  for (let i = startIndex; i < endIndex; i += 1) {
+    lines.push(...nodeLines(parent.child(i)))
+  }
   return lines
 }
 
+/** TrailingNode 在文末追加的空占位段落（Ctrl+A 全选会把它一起选进来）。 */
+function isTrailingEmptyParagraph(node: ProseMirrorNode): boolean {
+  return node.type.name === "paragraph" && node.childCount === 0
+}
+
+/** 把光标放进刚插入的代码块内部（保证「再点一次拆回」能命中代码块）。 */
+function setCursorInsideCodeBlock(tr: Transaction, pos: number): Transaction {
+  return tr
+    .setSelection(TextSelection.near(tr.doc.resolve(pos + 1)))
+    .scrollIntoView()
+}
+
 /**
- * 跨块选区 → 合并为单个代码块：各块纯文本以 \n 连接（行内标记剥除），
+ * 选区覆盖 ≥2 个同级块时合并为单个代码块：各块纯文本以 \n 连接（行内标记剥除），
  * 语言取默认（无语言），折叠属性取默认 null。
+ *
+ * 能直接在原地放代码块的父节点（文档、引用、表格单元格等）就地替换；
+ * 列表容器不允许代码块子节点，改为把整表替换成「剩余前段列表 + 代码块 + 剩余后段列表」。
  */
-function mergeBlocksIntoCodeBlock(
+function mergeRangeIntoCodeBlock(
   state: EditorState,
   dispatch: CommandProps["dispatch"],
-  from: number,
-  to: number
+  range: NodeRange
 ): boolean {
   const codeBlock = state.schema.nodes.codeBlock
   if (!codeBlock) return false
-  const text = blockLines(state.doc, from, to).join("\n")
-  if (dispatch) {
-    const node = codeBlock.create(
-      { language: null, collapsed: null },
-      text ? state.schema.text(text) : null
+
+  const parent = range.parent
+  const startIndex = range.startIndex
+  let endIndex = range.endIndex
+
+  // 全选会把文末的空占位段落一起选中，剔除它避免多一个尾随空行。
+  if (range.depth === 0) {
+    while (
+      endIndex > startIndex &&
+      endIndex === parent.childCount &&
+      isTrailingEmptyParagraph(parent.child(endIndex - 1))
+    ) {
+      endIndex -= 1
+    }
+  }
+
+  if (endIndex - startIndex < 2) {
+    return false
+  }
+
+  const text = siblingLines(parent, startIndex, endIndex).join("\n")
+  const node = codeBlock.create(
+    { language: null, collapsed: null },
+    text ? state.schema.text(text) : null
+  )
+
+  if (parent.canReplaceWith(startIndex, endIndex, codeBlock)) {
+    const from = range.$from.posAtIndex(startIndex, range.depth)
+    const to = range.$from.posAtIndex(endIndex, range.depth)
+    if (dispatch) {
+      dispatch(
+        setCursorInsideCodeBlock(state.tr.replaceWith(from, to, node), from)
+      )
+    }
+    return true
+  }
+
+  if (BLOCK_CONTAINER_NAMES.has(parent.type.name)) {
+    return liftListItemsIntoCodeBlock(
+      state,
+      dispatch,
+      range,
+      startIndex,
+      endIndex,
+      node
     )
-    const tr = state.tr.replaceWith(from, to, node)
+  }
+
+  return false
+}
+
+/** 列表容器内的同级项无法就地换代码块，整表替换并保留前后未选中的项。 */
+function liftListItemsIntoCodeBlock(
+  state: EditorState,
+  dispatch: CommandProps["dispatch"],
+  range: NodeRange,
+  startIndex: number,
+  endIndex: number,
+  codeBlockNode: ProseMirrorNode
+): boolean {
+  const list = range.parent
+  const listStart = range.$from.before(range.depth)
+  const listEnd = range.$to.after(range.depth)
+
+  const beforeItems: ProseMirrorNode[] = []
+  for (let i = 0; i < startIndex; i += 1) beforeItems.push(list.child(i))
+  const afterItems: ProseMirrorNode[] = []
+  for (let i = endIndex; i < list.childCount; i += 1)
+    afterItems.push(list.child(i))
+
+  const beforeList = beforeItems.length
+    ? list.type.create(list.attrs, beforeItems)
+    : null
+  const afterList = afterItems.length
+    ? list.type.create(list.attrs, afterItems)
+    : null
+
+  const content: ProseMirrorNode[] = []
+  if (beforeList) content.push(beforeList)
+  content.push(codeBlockNode)
+  if (afterList) content.push(afterList)
+
+  if (dispatch) {
+    const codeBlockPos = listStart + (beforeList ? beforeList.nodeSize : 0)
     dispatch(
-      tr
-        .setSelection(TextSelection.near(tr.doc.resolve(from + 1)))
-        .scrollIntoView()
+      setCursorInsideCodeBlock(
+        state.tr.replaceWith(listStart, listEnd, content),
+        codeBlockPos
+      )
     )
   }
   return true
@@ -191,21 +294,16 @@ export const WikiCodeBlock = CodeBlockLowlight.extend({
             return splitCodeBlockIntoParagraphs(state, dispatch)
           }
 
-          // 选区跨块且落在顶层：合并为单个代码块
+          // 选区覆盖 ≥2 个同级块：合并为单个代码块（单个块交给下方原生开关）
           const { selection } = state
           if (!selection.empty) {
             const range = selection.$from.blockRange(selection.$to)
-            if (range && range.depth === 0) {
-              return mergeBlocksIntoCodeBlock(
-                state,
-                dispatch,
-                range.start,
-                range.end
-              )
+            if (range && mergeRangeIntoCodeBlock(state, dispatch, range)) {
+              return true
             }
           }
 
-          // 单块选区或嵌套位置：保持原生开关行为（单段落 ↔ 代码块）
+          // 单块选区：保持原生开关行为（单段落 ↔ 代码块）
           return commands.toggleNode(this.name, "paragraph", attributes)
         }
     }
