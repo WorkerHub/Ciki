@@ -16,7 +16,7 @@ import {
   rewriteContentJson,
   rewriteMarkdownForExport
 } from "./content-parser"
-import { generateAllPagePaths, relativePosixPath } from "./path"
+import { cleanFilename, generateAllPagePaths, relativePosixPath } from "./path"
 import type { ManifestFile } from "./types"
 
 vi.mock("@/lib/api", async (importOriginal) => {
@@ -96,6 +96,31 @@ describe("空间导出/导入核心引擎", () => {
       expect(
         relativePosixPath("pages/0-intro/0-guide.md", "pages/0-intro/1-next.md")
       ).toBe("1-next.md")
+    })
+
+    it("cleanFilename 折叠连续空白为连字符，导出包内文件名不含空格", () => {
+      expect(cleanFilename("发布 说明")).toBe("发布-说明")
+      expect(cleanFilename("a   b c")).toBe("a-b-c")
+      expect(cleanFilename("  开头结尾  ")).toBe("开头结尾")
+      expect(cleanFilename("a / b: c")).toBe("a-b-c")
+    })
+
+    it("generateAllPagePaths 对含空格标题生成不含空格的 md/json 路径", () => {
+      const roots: PageNode[] = [
+        {
+          id: 1,
+          parentId: null,
+          title: "版本 1.0 发布 说明",
+          sortOrder: 0,
+          updatedAt: "2026-11-28",
+          children: []
+        }
+      ]
+      const map = generateAllPagePaths(roots)
+      const info = map.get(1)!
+      expect(info.mdPath).not.toContain(" ")
+      expect(info.jsonPath).not.toContain(" ")
+      expect(info.mdPath).toMatch(/^pages\/0-版本-1.0-发布-说明-/)
     })
 
     it("校验与解析站内文件 key，拦截非法形状与站外外链", () => {
@@ -305,6 +330,40 @@ describe("空间导出/导入核心引擎", () => {
       expect(rewritten).toContain("[HTML 动画：图表](../../embeds/anim.html)")
       expect(rewritten).toContain("[架构总览](../0-arch.md)")
       expect(rewritten).toContain("[外部文档](https://external.com)")
+    })
+
+    it("正文首个 h1 与页面标题同文时不再重复追加首行标题", () => {
+      const sameH1 = rewriteMarkdownForExport(
+        "当前子页",
+        "# 当前子页\n\n正文内容",
+        "pages/1-guide/0-sub.md",
+        new Map(),
+        new Map()
+      )
+      expect(sameH1).toBe("# 当前子页\n\n正文内容\n")
+      expect(sameH1.split("\n").filter((l) => l.startsWith("# "))).toHaveLength(
+        1
+      )
+    })
+
+    it("正文无 h1 或首 h1 异文时仍补首行标题", () => {
+      const noH1 = rewriteMarkdownForExport(
+        "当前子页",
+        "正文内容",
+        "pages/1-guide/0-sub.md",
+        new Map(),
+        new Map()
+      )
+      expect(noH1.startsWith("# 当前子页\n\n正文内容")).toBe(true)
+
+      const diffH1 = rewriteMarkdownForExport(
+        "当前子页",
+        "# 其他标题\n\n正文内容",
+        "pages/1-guide/0-sub.md",
+        new Map(),
+        new Map()
+      )
+      expect(diffH1.startsWith("# 当前子页\n\n# 其他标题")).toBe(true)
     })
   })
 
