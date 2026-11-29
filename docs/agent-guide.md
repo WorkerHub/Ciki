@@ -218,6 +218,8 @@ Ciki 采用专表与职责分离设计，API 令牌分为两种类型（`kind`�
 
 头像文件（`avatars/`）不走引用授权。若两条均不成立或 key 形状不合法，接口一律返回 404，不泄露文件是否存在。
 
+Embed 文件读回的 `Content-Type` 为 `application/octet-stream`，返回字节即 R2 原文件真身（无 CF challenge 注入），Agent 按字节原样重传即可。
+
 ---
 
 ## 五、画布写入规范（两步法）
@@ -396,6 +398,8 @@ window.addEventListener("message", (event) => {
     │
   [PUT /api/write/pages/:id] (第二遍更新)  --> 重映射页面链接与文件 Key，提交最终定稿正文
 ```
+
+「拉取字节」一步注意：Embed（`embeds/*.html`）的读回 `Content-Type` 为 `application/octet-stream`，返回字节即 R2 真身（无 CF challenge 注入），Agent 按字节原样重传即可，不要按 HTML 解码/重编码。
 
 ### 11.2 并发与重试
 

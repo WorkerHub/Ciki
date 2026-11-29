@@ -318,7 +318,8 @@ async function hasReferencedPageReadAccess(
  *   B. 上传者授权：对象 customMetadata.uploaderId = 令牌主人 userId（覆盖尚未被任何页面引用的暂存文件）；
  *   两条都不成立仍 404 不泄露存在性。
  *   头像文件（avatars/ 类别）不走引用授权，维持现行口径不变。
- * - 成功：200 返回文件字节，响应头与会话端点一致（Content-Type + Content-Length + ETag + Cache-Control）。
+ * - 成功：200 返回文件字节。embed（`embeds/*.html`）强制 `application/octet-stream`，
+ *   其余图片/场景 JSON 沿用 R2 `httpMetadata.contentType`；均带 Content-Length + ETag + Cache-Control。
  */
 readRoutes.get("/files/:key{.+}", async (c) => {
   const key = c.req.param("key")
@@ -345,10 +346,15 @@ readRoutes.get("/files/:key{.+}", async (c) => {
     return c.json({ error: "File not found" }, 404)
   }
 
+  // 缺陷 #286：embed 原存 R2 的 contentType 是 text/html，CF 会对 text/html 响应注入
+  // challenge 脚本，非浏览器客户端（curl/Node fetch）无 cf_clearance 必被污染。这里对
+  // embed 强制 octet-stream，让读回的字节即 R2 真身；图片/场景 JSON 本就非 text/html 不受影响。
   const headers = new Headers()
   headers.set(
     "Content-Type",
-    object.httpMetadata?.contentType ?? "application/octet-stream"
+    EMBED_KEY_RE.test(key)
+      ? "application/octet-stream"
+      : (object.httpMetadata?.contentType ?? "application/octet-stream")
   )
   headers.set("Content-Length", String(object.size))
   if (object.httpEtag) headers.set("ETag", object.httpEtag)

@@ -574,7 +574,7 @@ describe("只读接口：GET /api/read/files/:key", () => {
     })
   })
 
-  it("本人可用 read 令牌与 write 令牌读回 embed HTML 资产（200 + 逐字节一致 + Content-Type 为 text/html 口径）", async () => {
+  it("本人可用 read 令牌与 write 令牌读回 embed HTML 资产（200 + 逐字节一致 + Content-Type 为 application/octet-stream 口径）", async () => {
     const { env } = await initializedContext()
     const admin = await adminSession(env)
     const writeTokenObj = await createApiToken(env, admin, "write")
@@ -611,7 +611,7 @@ describe("只读接口：GET /api/read/files/:key", () => {
       `/api/read/files/${embed.key}`
     )
     expect(readRes.status).toBe(200)
-    expect(readRes.headers.get("content-type")).toContain("text/html")
+    expect(readRes.headers.get("content-type")).toBe("application/octet-stream")
     expect(readRes.headers.get("content-length")).toBe(String(htmlBytes.length))
     expect(readRes.headers.get("cache-control")).toContain("private")
     const readBytes = new Uint8Array(await readRes.arrayBuffer())
@@ -625,7 +625,9 @@ describe("只读接口：GET /api/read/files/:key", () => {
       `/api/read/files/${embed.key}`
     )
     expect(writeRes.status).toBe(200)
-    expect(writeRes.headers.get("content-type")).toContain("text/html")
+    expect(writeRes.headers.get("content-type")).toBe(
+      "application/octet-stream"
+    )
     const writeBytes = new Uint8Array(await writeRes.arrayBuffer())
     expect(writeBytes).toEqual(htmlBytes)
   })
