@@ -220,9 +220,10 @@ export function cleanConfluenceHtml(html: string): string {
 
   // 6) 表格：保留 colgroup 列宽（v0.4，表格不应默认撑满行宽）：
   // 把 col 的 style width 归一为 width 属性，只接受 px / % 数值。
+  // 只认独立的 width: 声明（行首或分号之后），min-width / max-width 不得被读成列宽。
   root.querySelectorAll("col").forEach((col) => {
     const style = col.getAttribute("style") || ""
-    const match = style.match(/width\s*:\s*([\d.]+(?:px|%))/i)
+    const match = style.match(/(?:^|;)\s*width\s*:\s*([\d.]+(?:px|%))/i)
     const width = col.getAttribute("width") || (match ? match[1] : "")
     if (/^[\d.]+(px|%)$/.test(width)) col.setAttribute("width", width)
     else col.removeAttribute("width")

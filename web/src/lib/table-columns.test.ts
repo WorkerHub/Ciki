@@ -78,6 +78,40 @@ describe("colgroup → 单元格 colwidth", () => {
     expect(html).toContain('colwidth="240"')
   })
 
+  it("未设列宽的 colgroup（仅 min-width: 25px）不产生 colwidth", () => {
+    const html = applyColWidthsFromColgroup(
+      table(
+        '<col style="min-width: 25px"><col style="min-width: 25px"><col style="min-width: 25px">',
+        "<tr><th>a</th><th>b</th><th>c</th></tr>"
+      )
+    )
+    expect(html).not.toContain("colwidth")
+  })
+
+  it("min-width 与真实 width 混合时只取 width", () => {
+    const html = applyColWidthsFromColgroup(
+      table(
+        '<col style="min-width: 25px; width: 285px"><col style="min-width: 25px">',
+        "<tr><th>a</th><th>b</th></tr>"
+      )
+    )
+    // 第一列只认 width: 285px；第二列没有真实宽度，按已知列均值补齐（= 285）。
+    // 两个单元格都是 285，绝不能出现被误读成 25 的 colwidth。
+    expect(html).toContain('colwidth="285"')
+    expect(html).not.toContain('colwidth="25"')
+    expect(html.match(/colwidth="285"/g)).toHaveLength(2)
+  })
+
+  it("max-width 不被读成列宽", () => {
+    const html = applyColWidthsFromColgroup(
+      table(
+        '<col style="max-width: 120px"><col style="max-width: 240px">',
+        "<tr><th>a</th><th>b</th></tr>"
+      )
+    )
+    expect(html).not.toContain("colwidth")
+  })
+
   it("没有 colgroup 的表格原样返回", () => {
     const source = "<table><tbody><tr><th>a</th></tr></tbody></table>"
     expect(applyColWidthsFromColgroup(source)).toBe(source)
@@ -186,6 +220,35 @@ describe("stripSingleColumnColwidths（编辑态 JSON 归一）", () => {
     const cells = next.content?.[0]?.content?.[0]?.content ?? []
     expect(cells[0]?.attrs?.colwidth).toEqual([120])
     expect(cells[1]?.attrs?.colwidth).toEqual([200])
+  })
+
+  it("多列表格全列都是默认最小宽 25 → 视为未设列宽，剥掉 colwidth", () => {
+    const next = stripSingleColumnColwidths(
+      doc(table([[cell([25]), cell([25]), cell([25])]])) as never
+    )
+    const cells = next.content?.[0]?.content?.[0]?.content ?? []
+    for (const c of cells) {
+      expect(c.attrs).toEqual({ colspan: 1, rowspan: 1 })
+      expect(c.attrs).not.toHaveProperty("colwidth")
+    }
+  })
+
+  it("多列表格 25 与真实宽度混合 → 保留（只归一全 25）", () => {
+    const next = stripSingleColumnColwidths(
+      doc(table([[cell([25]), cell([285])]])) as never
+    )
+    const cells = next.content?.[0]?.content?.[0]?.content ?? []
+    expect(cells[0]?.attrs?.colwidth).toEqual([25])
+    expect(cells[1]?.attrs?.colwidth).toEqual([285])
+  })
+
+  it("colspan=2 且两段都 25 → 视为未设列宽，剥掉 colwidth", () => {
+    const next = stripSingleColumnColwidths(
+      doc(table([[cell([25, 25], "合计", 2)]])) as never
+    )
+    const attrs = next.content?.[0]?.content?.[0]?.content?.[0]?.attrs
+    expect(attrs).toEqual({ colspan: 2, rowspan: 1 })
+    expect(attrs).not.toHaveProperty("colwidth")
   })
 
   it("colspan=2 的单单元格表格不当单列", () => {
