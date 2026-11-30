@@ -468,7 +468,16 @@ export function createExtensions(mode: EditorMode, placeholder?: string) {
       ? [
           Placeholder.configure({
             placeholder: placeholder ?? "",
-            showOnlyWhenEditable: true
+            showOnlyWhenEditable: true,
+            /*
+             * 空代码块不需要文档级占位提示：块头（语言名/语言选择器）已表明块类型。
+             * 实测 Placeholder 的节点装饰把 is-empty / data-placeholder 挂在 React 渲染器
+             * 的外层 wrapper（div.react-renderer.node-codeBlock）上，而不是 CodeBlockView
+             * 自己的 .code-block（NodeViewWrapper）；浮动伪元素会压住块头行。
+             * 这里按节点类型排除 codeBlock（返回空类名 = 不挂 is-empty），普通空段落保持零变化。
+             */
+            emptyNodeClass: ({ node }) =>
+              node.type.name === "codeBlock" ? "" : "is-empty"
           })
         ]
       : [])
