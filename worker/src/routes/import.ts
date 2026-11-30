@@ -206,7 +206,17 @@ importRoutes.post("/pages", async (c) => {
   if (!parsed.ok) {
     const status = parsed.code === "PAYLOAD_TOO_LARGE" ? 413 : 400
     return c.json(
-      { error: parsed.error, ...(parsed.code ? { code: parsed.code } : {}) },
+      {
+        error: parsed.error,
+        ...(parsed.code ? { code: parsed.code } : {}),
+        ...(parsed.limit ? { limit: parsed.limit } : {}),
+        ...(parsed.limitBytes !== undefined
+          ? { limitBytes: parsed.limitBytes }
+          : {}),
+        ...(parsed.actualBytes !== undefined
+          ? { actualBytes: parsed.actualBytes }
+          : {})
+      },
       status
     )
   }

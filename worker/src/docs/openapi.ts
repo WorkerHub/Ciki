@@ -50,6 +50,18 @@ export function buildOpenApiSpec(version: string): Record<string, unknown> {
             code: {
               type: "string",
               description: "业务错误代码（可选）"
+            },
+            limit: {
+              type: "string",
+              description: "命中的体积门名称（仅 PAYLOAD_TOO_LARGE 出现）"
+            },
+            limitBytes: {
+              type: "integer",
+              description: "命中的体积门上限字节数（仅 PAYLOAD_TOO_LARGE 出现）"
+            },
+            actualBytes: {
+              type: "integer",
+              description: "实际字节数（仅 PAYLOAD_TOO_LARGE 出现）"
             }
           }
         },
