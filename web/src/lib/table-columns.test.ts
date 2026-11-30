@@ -88,6 +88,21 @@ describe("colgroup → 单元格 colwidth", () => {
     expect(html).not.toContain("colwidth")
   })
 
+  it("六列 min-width-only colgroup：不写 colwidth，colgroup 原样保留（读态 CSS 判多列依赖 colgroup 存在）", () => {
+    const colgroup = `<colgroup>${'<col style="min-width: 25px">'.repeat(6)}</colgroup>`
+    const html = applyColWidthsFromColgroup(
+      table(
+        colgroup,
+        "<tr><th>环境</th><th>配置</th><th>值</th><th>说明</th><th>负责人</th><th>备注</th></tr>" +
+          "<tr><td>很长的重复文本</td><td>很长的重复文本</td><td>很长的重复文本</td><td>很长的重复文本</td><td>短</td><td>短</td></tr>"
+      )
+    )
+    // 等宽的 min-width 绝不读成列宽（#291 正则的防回退）
+    expect(html).not.toContain("colwidth")
+    // 六列 col 一个不少：多列表格的 CSS 用 :has(> colgroup) 判多列并按内容自适应
+    expect(html.match(/<col\b/g)).toHaveLength(6)
+  })
+
   it("min-width 与真实 width 混合时只取 width", () => {
     const html = applyColWidthsFromColgroup(
       table(
