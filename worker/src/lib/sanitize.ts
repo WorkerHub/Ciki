@@ -14,7 +14,7 @@ import xss, { FilterXSS, escapeAttrValue } from "xss"
 import { EMBED_KEY_RE } from "./upload"
 
 export const MAX_TITLE_LENGTH = 255
-export const MAX_JSON_BYTES = 800_000
+export const MAX_JSON_BYTES = 1_000_000
 export const MAX_HTML_BYTES = 800_000
 export const MAX_TEXT_BYTES = 300_000
 

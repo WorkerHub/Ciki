@@ -950,7 +950,7 @@ describe("导入接口：令牌鉴权与四个端点", () => {
         content: [
           {
             type: "paragraph",
-            content: [{ type: "text", text: "x".repeat(800_001) }]
+            content: [{ type: "text", text: "x".repeat(1_000_001) }]
           }
         ]
       })

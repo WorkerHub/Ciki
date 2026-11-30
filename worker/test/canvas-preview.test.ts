@@ -200,7 +200,7 @@ describe("画布节点 sceneKey & previewKey 校验", () => {
         },
         {
           type: "paragraph",
-          content: [{ type: "text", text: "a".repeat(900_000) }]
+          content: [{ type: "text", text: "a".repeat(1_100_000) }]
         }
       ]
     }
