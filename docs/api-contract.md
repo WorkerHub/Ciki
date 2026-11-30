@@ -48,7 +48,7 @@
 - **错误体**：`{"error": string, "code"?: string, "retryAfter"?: number}`。常用状态码：400 校验失败、401 未登录/凭证错、403 权限或审批、404 不存在、409 冲突、413 体积超限、422 无法处理的存量内容（如版本 JSON 渲染不了）、429 限流/锁定、500 服务端错误（不回显堆栈）。
 - **时间**：所有时间字段均为 ISO 8601 字符串（`2026-11-07T12:00:00.000Z`），会话过期等内部字段用 Unix 秒但不出现在 DTO 中。
 - **分页**：页面树与用户列表不分页；搜索用 `limit`（默认 20，上限 50）。
-- **内容上限**：标题 1–255 字符；`contentJson` ≤ 1,000,000 字节（这一份存 R2，不占 D1）；`contentHtml` 以**服务端消毒后**的字节数计 ≤ 1,000,000 字节；`contentText` 规范化后 ≤ 600,000 字节；D1 里的三列派生值（HTML + 纯文本 + MD）合计 ≤ 1,900,000 字节（页面行仍在 2 MB 上限内）。超限 `413 {"error":"Payload too large","code":"PAYLOAD_TOO_LARGE","limit":"<命中门>","limitBytes":<上限字节数>,"actualBytes":<实际字节数>}`，其中 `limit` 为 `MAX_JSON_BYTES` / `MAX_HTML_BYTES` / `MAX_TEXT_BYTES` / `MAX_ROW_BYTES` 之一。
+- **内容上限**：标题 1–255 字符；`contentJson` ≤ 1,000,000 字节（这一份存 R2，不占 D1）；`contentHtml` 以**服务端消毒后**的字节数计 ≤ 1,000,000 字节；`contentText` 规范化后 ≤ 600,000 字节；D1 里的三列派生值（HTML + 纯文本 + MD）合计 ≤ 1,900,000 字节（页面行仍在 2 MB 上限内）。超限 `413 {"error":"Payload too large","code":"PAYLOAD_TOO_LARGE"}`；其中四道内容门（JSON/HTML/纯文本/行合计）超限时额外携带 `{"limit":"<命中门>","limitBytes":<上限字节数>,"actualBytes":<实际字节数>}`，`limit` 为 `MAX_JSON_BYTES` / `MAX_HTML_BYTES` / `MAX_TEXT_BYTES` / `MAX_ROW_BYTES` 之一。
 - **纯文本字段**：`title` 与 `contentText` 保存时剥除 HTML 标签并折叠空白，入库与搜索片段都不含 HTML 语法。
 - **脱敏**：任何 DTO 都不返回 `password_hash`、TOTP 密文、passkey `public_key`、会话令牌或挑战原值。
 - **界面语言与邮件语言**：支持集 `zh` / `en`（ISO 639-1）。`users.language` 是账号偏好，`GET /api/me` 输出（历史脏值读作 `zh`）；注册入参、更新接口的校验口径见各端点。4 类验证码邮件（`register_verify` / `2fa_login` / `password_reset` / `2fa_enable`）按同一语言出文案：已注册用户按账号语言，注册首封按注册入参语言；中文文案逐字不变，英文为新增译文。首次 `POST /api/setup` 播种的默认空间名同样按 setup 请求语言（`zh` → 「默认空间」，`en` → `Default Space`），口径见「POST /api/setup」。
