@@ -162,6 +162,42 @@ describe("清洗后 TipTap 回读（小样 v0.4 断言）", () => {
 })
 
 /**
+ * 未设列宽的站内表格（colgroup 只有 `min-width: 25px`）被复制粘贴回来时，粘贴管线
+ * 不得把 min-width 误读成列宽。走的是与读态共用的 `applyColWidthsFromColgroup`。
+ */
+describe("未设列宽的站内表格粘贴：min-width 不是列宽", () => {
+  let editor: Editor
+
+  beforeAll(() => {
+    installTiptapJsdomShims()
+    const host = document.createElement("div")
+    document.body.appendChild(host)
+    editor = new Editor({ element: host, extensions: createExtensions("edit") })
+  })
+
+  afterAll(() => {
+    editor?.destroy()
+  })
+
+  it("仅 min-width 的 colgroup 回读后单元格没有 colwidth", () => {
+    editor.commands.setContent(
+      applyColWidthsFromColgroup(
+        cleanConfluenceHtml(
+          '<table><colgroup><col style="min-width: 25px"><col style="min-width: 25px"><col style="min-width: 25px"></colgroup>' +
+            "<tbody><tr><td>a</td><td>bb</td><td>ccc</td></tr></tbody></table>"
+        )
+      )
+    )
+    const table = docJson(editor).content?.find((node) => node.type === "table")
+    const cells = table?.content?.[0]?.content ?? []
+    expect(cells).toHaveLength(3)
+    for (const cell of cells) {
+      expect(cell.attrs?.colwidth).toBeNull()
+    }
+  })
+})
+
+/**
  * 颜色支持批次：清洗后的颜色载具必须能被产品侧真实扩展集读回模型，
  * 并在序列化时保持契约形态（data 属性 + 小写 #rrggbb）。
  */

@@ -73,7 +73,9 @@ function readColgroupWidths(
       const width = col.getAttribute("width")
       if (width) return width
       const style = col.getAttribute("style") || ""
-      const match = style.match(/width\s*:\s*([\d.]+\s*(?:px|%))/i)
+      // 只认独立的 width: 声明（行首或分号之后），min-width / max-width 不得被读成列宽。
+      // 否则未设列宽的 `<col style="min-width: 25px">` 会被误读成 25px。
+      const match = style.match(/(?:^|;)\s*width\s*:\s*([\d.]+\s*(?:px|%))/i)
       return match ? match[1].replace(/\s+/g, "") : null
     })
     const widths = resolveColumnWidths(raws, baseWidth)
@@ -174,18 +176,40 @@ function stripColwidth(node: JSONContent): JSONContent {
   if (next.type !== "table") return next
 
   // 列数按首行算（与 HTML 侧同一判据）；colspan=2 的单单元格表格算两列，不动
-  if (rowColumnCount(next.content?.[0]) === 1 && next.content) {
-    next.content = next.content.map((row) => ({
-      ...row,
-      content: row.content?.map((cell) => {
-        if (!cell.attrs || !("colwidth" in cell.attrs)) return cell
-        const attrs = { ...cell.attrs }
-        delete attrs.colwidth
-        return { ...cell, attrs }
-      })
-    }))
+  if (rowColumnCount(next.content?.[0]) === 1 || allDefaultMinWidth(next)) {
+    return {
+      ...next,
+      content: next.content?.map((row) => ({
+        ...row,
+        content: row.content?.map((cell) => {
+          if (!cell.attrs || !("colwidth" in cell.attrs)) return cell
+          const attrs = { ...cell.attrs }
+          delete attrs.colwidth
+          return { ...cell, attrs }
+        })
+      }))
+    }
   }
   return next
+}
+
+/**
+ * 多列表格里，首行每个单元格的 colwidth 摊平后全为默认最小宽 25（旧正则把
+ * `min-width: 25px` 误读成列宽 25 的产物，经粘贴/HTML 路径落进 contentJson 后
+ * 再保存留下的存量）。这种表格同样视为「未设列宽」，剥掉全部 colwidth。
+ */
+function allDefaultMinWidth(table: JSONContent): boolean {
+  const firstRowCells = (table.content?.[0]?.content ?? []).filter(
+    (node) => node.type === "tableCell" || node.type === "tableHeader"
+  )
+  if (!firstRowCells.length) return false
+  const widths: unknown[] = []
+  for (const cell of firstRowCells) {
+    const colwidth = cell.attrs?.colwidth
+    if (!Array.isArray(colwidth) || colwidth.length === 0) return false
+    widths.push(...colwidth)
+  }
+  return widths.length > 0 && widths.every((value) => value === 25)
 }
 
 /**
