@@ -643,7 +643,7 @@ describe("写接口：建页", () => {
 
     const huge = await writeRequest(env, token, "POST", "/api/write/pages", {
       title: "超大正文",
-      content_json: doc("x".repeat(800_001))
+      content_json: doc("x".repeat(1_000_001))
     })
     expect(huge.status).toBe(413)
     expect(await huge.json()).toMatchObject({ code: "PAYLOAD_TOO_LARGE" })
