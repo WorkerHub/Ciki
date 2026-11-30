@@ -15,8 +15,8 @@ import { EMBED_KEY_RE } from "./upload"
 
 export const MAX_TITLE_LENGTH = 255
 export const MAX_JSON_BYTES = 1_000_000
-export const MAX_HTML_BYTES = 800_000
-export const MAX_TEXT_BYTES = 300_000
+export const MAX_HTML_BYTES = 1_000_000
+export const MAX_TEXT_BYTES = 600_000
 
 /**
  * 本站图床地址：`/api/files/<uuid>.<ext>`（存量平铺）或

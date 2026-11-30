@@ -204,7 +204,14 @@ function badInput(parsed: Extract<PageContentResult, { ok: false }>) {
     status,
     body: {
       error: parsed.error,
-      ...(parsed.code ? { code: parsed.code } : {})
+      ...(parsed.code ? { code: parsed.code } : {}),
+      ...(parsed.limit ? { limit: parsed.limit } : {}),
+      ...(parsed.limitBytes !== undefined
+        ? { limitBytes: parsed.limitBytes }
+        : {}),
+      ...(parsed.actualBytes !== undefined
+        ? { actualBytes: parsed.actualBytes }
+        : {})
     }
   } as const
 }

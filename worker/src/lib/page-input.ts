@@ -61,7 +61,14 @@ export function withDerivedMarkdown(input: {
 
 export type PageContentResult =
   | { ok: true; value: PageContent }
-  | { ok: false; error: string; code?: string }
+  | {
+      ok: false
+      error: string
+      code?: string
+      limit?: string
+      limitBytes?: number
+      actualBytes?: number
+    }
 
 /**
  * 标题的统一规范化：剥 HTML、折叠空白，结果必须是 1–255 码点。
@@ -89,36 +96,55 @@ export function utf8Length(value: string): number {
   return new TextEncoder().encode(value).length
 }
 
-function payloadTooLarge(): PageContentResult {
+function payloadTooLarge(detail?: {
+  limit: string
+  limitBytes: number
+  actualBytes: number
+}): PageContentResult {
   return {
     ok: false,
     error: "Payload too large",
-    code: "PAYLOAD_TOO_LARGE"
+    code: "PAYLOAD_TOO_LARGE",
+    ...(detail ?? {})
   }
 }
 
 /**
  * 消毒后的正文必须落在契约上限与 D1 单行上限之内。
  *
- * 派生出来的 MD 也算进合计：它和 JSON/HTML/纯文本落在同一行，不计入就会出现「保存
- * 通过、写库时撞上 2MB 单行上限」的窗口（HTML 与 MD 都不保证比对方小）。
+ * 派生出来的 MD 也算进合计：它和 HTML/纯文本落在 D1 同一行（`pages` 行就是这三列），
+ * 不计入就会出现「保存通过、写库时撞上 2MB 单行上限」的窗口（HTML 与 MD 都不保证比
+ * 对方小）。JSON 存 R2 桶 `ciki-content`（`content/<sha256>`），不占 D1 行预算，
+ * 故不计入行合计——它仍受 `MAX_JSON_BYTES` 单门约束。
  */
 function checkOutputSize(
   safeHtml: string,
-  contentJson: string,
   plainText: string,
   markdown: string
 ): PageContentResult | null {
-  if (utf8Length(safeHtml) > MAX_HTML_BYTES) return payloadTooLarge()
-  if (utf8Length(plainText) > MAX_TEXT_BYTES) return payloadTooLarge()
-  if (
-    utf8Length(safeHtml) +
-      utf8Length(contentJson) +
-      utf8Length(plainText) +
-      utf8Length(markdown) >
-    MAX_ROW_BYTES
-  ) {
-    return payloadTooLarge()
+  const htmlBytes = utf8Length(safeHtml)
+  if (htmlBytes > MAX_HTML_BYTES) {
+    return payloadTooLarge({
+      limit: "MAX_HTML_BYTES",
+      limitBytes: MAX_HTML_BYTES,
+      actualBytes: htmlBytes
+    })
+  }
+  const textBytes = utf8Length(plainText)
+  if (textBytes > MAX_TEXT_BYTES) {
+    return payloadTooLarge({
+      limit: "MAX_TEXT_BYTES",
+      limitBytes: MAX_TEXT_BYTES,
+      actualBytes: textBytes
+    })
+  }
+  const rowBytes = htmlBytes + textBytes + utf8Length(markdown)
+  if (rowBytes > MAX_ROW_BYTES) {
+    return payloadTooLarge({
+      limit: "MAX_ROW_BYTES",
+      limitBytes: MAX_ROW_BYTES,
+      actualBytes: rowBytes
+    })
   }
   return null
 }
@@ -146,7 +172,14 @@ export function normalizePageInput(
 
   // 原始体积的粗筛只用于挡住明显超限的请求；最终以消毒/规范化后的体积为准。
   if (title.length > 4096) return payloadTooLarge()
-  if (utf8Length(contentJson) > MAX_JSON_BYTES) return payloadTooLarge()
+  const jsonBytes = utf8Length(contentJson)
+  if (jsonBytes > MAX_JSON_BYTES) {
+    return payloadTooLarge({
+      limit: "MAX_JSON_BYTES",
+      limitBytes: MAX_JSON_BYTES,
+      actualBytes: jsonBytes
+    })
+  }
   if (utf8Length(contentHtml) > MAX_HTML_INPUT_BYTES) return payloadTooLarge()
   if (contentText.length > MAX_TEXT_INPUT_CHARS) return payloadTooLarge()
 
@@ -171,7 +204,7 @@ export function normalizePageInput(
   const plainText = toPlainText(contentText)
   // MD 永远从 JSON 派生，不看客户端送来的 HTML/纯文本（两者只影响 html/text 两列）。
   const markdown = derivePageMarkdown(contentJson, plainText)
-  const tooLarge = checkOutputSize(safeHtml, contentJson, plainText, markdown)
+  const tooLarge = checkOutputSize(safeHtml, plainText, markdown)
   if (tooLarge) return tooLarge
 
   return {
@@ -229,7 +262,14 @@ export function normalizeImportedContent(input: {
     }
   }
   // 渲染前先按原始体积粗筛：明显超限的内容不必进序列化。
-  if (utf8Length(read.text) > MAX_JSON_BYTES) return payloadTooLarge()
+  const jsonBytes = utf8Length(read.text)
+  if (jsonBytes > MAX_JSON_BYTES) {
+    return payloadTooLarge({
+      limit: "MAX_JSON_BYTES",
+      limitBytes: MAX_JSON_BYTES,
+      actualBytes: jsonBytes
+    })
+  }
 
   let safeHtml: string
   let plainText: string
@@ -248,7 +288,7 @@ export function normalizeImportedContent(input: {
   }
 
   const markdown = derivePageMarkdown(read.text, plainText)
-  const tooLarge = checkOutputSize(safeHtml, read.text, plainText, markdown)
+  const tooLarge = checkOutputSize(safeHtml, plainText, markdown)
   if (tooLarge) return tooLarge
 
   return {
