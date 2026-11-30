@@ -359,3 +359,33 @@ describe("字号：span[data-font-size] 载具保留与清洗", () => {
     )
   })
 })
+
+/**
+ * 表格列宽解析的精确匹配：`min-width` / `max-width` 不是列宽，不得被归一成 width 属性。
+ * 与 table-columns.ts 的 readColgroupWidths 同一条口径——未设列宽的站内表格序列化成
+ * `<col style="min-width: 25px">`，若被误读成 25px，粘贴进编辑态就会钉成窄列。
+ */
+describe("表格列宽：只认独立的 width 声明", () => {
+  const cols = (style: string) =>
+    cleanConfluenceHtml(
+      `<table><colgroup><col style="${style}"></colgroup><tbody><tr><td>a</td></tr></tbody></table>`
+    )
+
+  it("仅 min-width 的列不产生 width 属性", () => {
+    const cleaned = cols("min-width: 25px")
+    expect(cleaned).not.toContain('width="25px"')
+    expect(cleaned).not.toMatch(/col[^>]*style=/)
+  })
+
+  it("min-width 与真实 width 混合时只保留 width", () => {
+    const cleaned = cols("min-width: 25px; width: 285px")
+    expect(cleaned).toContain('width="285px"')
+    expect(cleaned).not.toContain("25px")
+  })
+
+  it("max-width 不被读成列宽", () => {
+    const cleaned = cols("max-width: 120px")
+    expect(cleaned).not.toContain('width="120px"')
+    expect(cleaned).not.toMatch(/col[^>]*style=/)
+  })
+})
