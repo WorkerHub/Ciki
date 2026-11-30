@@ -43,7 +43,10 @@ describe("MAX_JSON_BYTES 边界", () => {
     const json = JSON.stringify(emptyParagraphDoc(47_618))
     expect(utf8Length(json)).toBeGreaterThan(1_000_000)
 
-    const res = normalizeImportedContent({ title: "超大正文", contentJson: json })
+    const res = normalizeImportedContent({
+      title: "超大正文",
+      contentJson: json
+    })
     expect(res.ok).toBe(false)
     if (!res.ok) {
       expect(res.error).toBe("Payload too large")
