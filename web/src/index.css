@@ -1535,7 +1535,7 @@ html[data-theme="sketch"].dark {
   table-layout: fixed;
 }
 
-/* 带列宽的表格（粘贴换算来的 colgroup，或用户在编辑态拖过列宽）：总宽就是各列之和，
+/* 带真实列宽的表格（粘贴换算来的 colgroup，或用户在编辑态拖过列宽）：总宽就是各列之和，
    可以超出正文宽，超出部分交给 .tableWrapper 横滚。不放开这条的话 max-width: 100%
    会把总宽钳在正文宽上：末列右边线往右拖时，模型里那一列确实变宽了，但总宽涨不上去，
    浏览器只能把多出来的宽度从其他列匀出来，右边线因此纹丝不动（用户实测：末列拖不动）。
@@ -1550,6 +1550,19 @@ html[data-theme="sketch"].dark {
     > colgroup > col[style*="; width:"]
   ):not(:has(> colgroup > col:only-child)) {
   max-width: none;
+}
+
+/* 读态专用：多列表格（含未设真实列宽的 min-width-only 表格）按内容自适应，超出正文宽
+   交给 .tableWrapper 横滚，不再被 max-width: 100% 钳到容器、把列压成等宽窄条
+   （读页内容列比编辑页窄、更容易触底，用户实测读态六列近乎等宽）。
+   编辑态由 contenteditable="true" 排除——编辑态保持原来的「换行 + 自适应」手感不变，
+   只有读态（contenteditable="false"）放开为不换行 + 横滚。
+   拖过列宽的表格有内联 width: 总宽，会覆盖这里的 width: max-content，既有行为不变。 */
+.wiki-content:not([contenteditable="true"])
+  .tableWrapper
+  > table:has(> colgroup):not(:has(> colgroup > col:only-child)) {
+  max-width: none;
+  width: max-content;
 }
 
 .wiki-content .tableWrapper > table {
