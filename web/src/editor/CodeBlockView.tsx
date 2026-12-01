@@ -23,12 +23,12 @@ const NO_LANGUAGE = "none"
 
 /**
  * 折叠栏与「展开代码/收起代码」入口共用一套外观（11px、浅色、悬停变深），
- * 位置都固定在代码块顶那条栏的左侧：折叠栏整条可点，展开态的「收起代码」紧跟语言名之后，
- * 右侧只留复制按钮（编辑态控件与语言 Select 仍在右侧，位置不变）。
+ * 位置都固定在代码块顶那条栏的右侧：折叠栏的语言名留在左侧，「展开代码」入口在右端，
+ * 展开态的「收起代码」也在右端（编辑态控件、语言 Select 与复制按钮位置不变）。
  * 两份类名各自完整，不靠覆盖（cn 不合并 tailwind）。
  */
 const COLLAPSE_BAR =
-  "flex w-full items-center gap-1.5 bg-[#eef1f4] px-2.5 py-1 text-left text-[11px] font-medium text-[#57606a] hover:bg-black/5"
+  "flex items-center justify-between gap-2 bg-[#eef1f4] px-2.5 py-1"
 const COLLAPSE_ENTRY =
   "flex items-center gap-1 rounded px-1.5 py-1 text-[11px] font-medium text-[#57606a] hover:bg-black/5"
 
@@ -38,7 +38,7 @@ const COLLAPSE_ENTRY =
  * 所以复制出来的永远是代码本身，不会带上 span。
  *
  * 折叠只在阅读态生效（规格 §三：编辑态永不折叠，作者要能改全文）：
- * - 初始折叠的块渲染成一条折叠栏；展开后「收起代码」入口落在同一条栏的左侧、语言名之后，
+ * - 初始折叠的块渲染成一条折叠栏；展开后「收起代码」入口落在同一条栏的右侧，
  *   展开/收起来回切换时开关不左右跳位；
  * - <pre> 始终留在 DOM 里（NodeViewContent 的 contentDOM 不能摘），靠 hidden 属性藏起来。
  */
@@ -85,19 +85,31 @@ export function CodeBlockView({
   return (
     <NodeViewWrapper className="code-block" data-code-block="">
       {collapsed ? (
-        <button
-          type="button"
-          onClick={() => setOpened(true)}
-          aria-expanded={false}
-          aria-controls={panelId}
+        <div
           className={COLLAPSE_BAR}
+          contentEditable={false}
+          data-code-header=""
         >
-          <ChevronRight className="size-3.5 shrink-0" aria-hidden="true" />
-          {language ? (
-            <span className="truncate">{languageLabel(language)}</span>
-          ) : null}
-          <span className="truncate">{t("editor.codeBlock.show")}</span>
-        </button>
+          <div className="flex min-w-0 items-center gap-1.5 text-[11px] font-medium text-[#57606a]">
+            {language ? (
+              <span className="truncate" data-code-language="">
+                {languageLabel(language)}
+              </span>
+            ) : null}
+          </div>
+          <div className="flex shrink-0 items-center gap-1">
+            <button
+              type="button"
+              onClick={() => setOpened(true)}
+              aria-expanded={false}
+              aria-controls={panelId}
+              className={COLLAPSE_ENTRY}
+            >
+              <ChevronRight className="size-3.5 shrink-0" aria-hidden="true" />
+              {t("editor.codeBlock.show")}
+            </button>
+          </div>
+        </div>
       ) : (
         <div
           className="flex items-center justify-between gap-2 border-b border-[color-mix(in_oklch,var(--border)_65%,transparent)] bg-[#eef1f4] px-2.5 py-1"
@@ -109,20 +121,20 @@ export function CodeBlockView({
             <span className="truncate" data-code-language="">
               {languageLabel(language) ?? t("editor.languages.plaintext")}
             </span>
+          </div>
+          <div className="flex shrink-0 items-center gap-1">
             {collapsible ? (
               <button
                 type="button"
                 onClick={() => setOpened(false)}
                 aria-expanded={true}
                 aria-controls={panelId}
-                className={`${COLLAPSE_ENTRY} shrink-0`}
+                className={COLLAPSE_ENTRY}
               >
                 <ChevronDown className="size-3.5 shrink-0" aria-hidden="true" />
                 {t("editor.codeBlock.hide")}
               </button>
             ) : null}
-          </div>
-          <div className="flex shrink-0 items-center gap-1">
             {editor.isEditable ? (
               <>
                 <span id={toggleLabelId} className="text-[11px] text-[#57606a]">

@@ -32,7 +32,7 @@ function codePanel(container: HTMLElement): HTMLElement {
   return panel
 }
 
-/** 展开态头部：左组随语言名、右组放复制/编辑控件（与 CodeBlockView 结构一一对应）。 */
+/** 展开态头部：左组随语言名、右组放收起代码/复制/编辑控件（与 CodeBlockView 结构一一对应）。 */
 function headerGroups(container: HTMLElement): {
   left: HTMLElement
   right: HTMLElement
@@ -124,23 +124,30 @@ describe("阅读页代码块折叠（三态）", () => {
 
   it("折叠栏显示语言名，展开后回到头部那条栏并给出「收起代码」", async () => {
     const user = userEvent.setup()
-    render(
+    const { container } = render(
       <ReadView
         html={
           '<pre data-collapsed="true"><code class="language-sql">select 1;</code></pre>'
         }
       />
     )
-    const bar = await screen.findByRole("button", { name: /展开代码/ })
-    expect(bar).toHaveTextContent("SQL")
+    const expand = await screen.findByRole("button", { name: /展开代码/ })
+    const collapsedHeader =
+      container.querySelector<HTMLElement>("[data-code-header]")
+    if (!collapsedHeader) throw new Error("折叠栏头部没渲染出来")
+    // 语言名留在折叠栏左侧，「展开代码」按钮不再包含语言名
+    expect(
+      collapsedHeader.querySelector("[data-code-language]")
+    ).toHaveTextContent("SQL")
+    expect(expand).not.toHaveTextContent("SQL")
 
-    await user.click(bar)
+    await user.click(expand)
     expect(screen.getByRole("button", { name: /收起代码/ })).toBeInTheDocument()
-    // 展开后语言名回到头部左侧，「收起代码」就排在它后面
+    // 展开后语言名回到头部左侧，「收起代码」落在右侧
     expect(screen.getByText("SQL")).toBeInTheDocument()
   })
 
-  it("展开态「收起代码」在头部左侧语言名之后，复制按钮在右侧", async () => {
+  it("展开态「收起代码」在头部右侧，语言名留在左侧", async () => {
     const user = userEvent.setup()
     const { container } = render(
       <ReadView
@@ -156,17 +163,17 @@ describe("阅读页代码块折叠（三态）", () => {
     const collapse = screen.getByRole("button", { name: /收起代码/ })
     const copy = screen.getByRole("button", { name: "复制代码" })
 
-    // 左侧顺序：图标 → 语言名 → 收起代码（与折叠态「展开代码」同一位置）
-    expect(left.children).toHaveLength(3)
-    expect(left.lastElementChild).toBe(collapse)
+    // 左侧顺序：图标 → 语言名（「收起代码」已移到右侧）
+    expect(left.children).toHaveLength(2)
     expect(left.querySelector("[data-code-language]")).toHaveTextContent("SQL")
-    // 右侧阅读态只剩复制按钮
-    expect(right.querySelectorAll("button")).toHaveLength(1)
-    expect(right.querySelector("button")).toBe(copy)
-    expect(right).not.toContainElement(collapse)
+    // 右侧阅读态：收起代码 → 复制按钮
+    expect(right.querySelectorAll("button")).toHaveLength(2)
+    expect(right.firstElementChild).toBe(collapse)
+    expect(right.lastElementChild).toBe(copy)
+    expect(left).not.toContainElement(collapse)
   })
 
-  it("反复展开/收起，开关始终在左侧同一位置、复制按钮始终在右侧", async () => {
+  it("反复展开/收起，开关始终在右侧同一位置、复制按钮也留在右侧", async () => {
     const user = userEvent.setup()
     // 自动折叠的块（> 20 行、未表态）与显式 collapsed=true 走同一套开关
     const { container } = render(<ReadView html={codeHtml(lines(30))} />)
@@ -176,11 +183,11 @@ describe("阅读页代码块折叠（三态）", () => {
 
       const { left, right } = headerGroups(container)
       const collapse = screen.getByRole("button", { name: /收起代码/ })
+      const copy = screen.getByRole("button", { name: "复制代码" })
       expect(codePanel(container)).toBeVisible()
-      expect(left.lastElementChild).toBe(collapse)
-      expect(right.querySelector("button")).toBe(
-        screen.getByRole("button", { name: "复制代码" })
-      )
+      expect(left).not.toContainElement(collapse)
+      expect(right).toContainElement(collapse)
+      expect(right.lastElementChild).toBe(copy)
 
       await user.click(collapse)
 
