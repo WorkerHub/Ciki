@@ -25,12 +25,15 @@ const NO_LANGUAGE = "none"
  * 折叠栏与「展开代码/收起代码」入口共用一套外观（11px、浅色、悬停变深），
  * 位置都固定在代码块顶那条栏的右侧：折叠栏的语言名留在左侧，「展开代码」入口在右端，
  * 展开态的「收起代码」也在右端（编辑态控件、语言 Select 与复制按钮位置不变）。
- * 两份类名各自完整，不靠覆盖（cn 不合并 tailwind）。
+ * 「展开代码」按钮不带垂直内边距：折叠栏外层已有 py-1，按钮再加 py-1 会让折叠栏
+ * 比改前高约 8px，违反「收起后高度与改前一致」。类名各自完整，不靠覆盖。
  */
 const COLLAPSE_BAR =
   "flex items-center justify-between gap-2 bg-[#eef1f4] px-2.5 py-1"
 const COLLAPSE_ENTRY =
   "flex items-center gap-1 rounded px-1.5 py-1 text-[11px] font-medium text-[#57606a] hover:bg-black/5"
+const COLLAPSE_BAR_ENTRY =
+  "flex items-center gap-1 rounded px-1.5 text-[11px] font-medium text-[#57606a] hover:bg-black/5"
 
 /**
  * 代码块 NodeView：语言角标 + 复制按钮在「编辑态与阅读态都显示」（规格 §4）。
@@ -103,7 +106,7 @@ export function CodeBlockView({
               onClick={() => setOpened(true)}
               aria-expanded={false}
               aria-controls={panelId}
-              className={COLLAPSE_ENTRY}
+              className={COLLAPSE_BAR_ENTRY}
             >
               <ChevronRight className="size-3.5 shrink-0" aria-hidden="true" />
               {t("editor.codeBlock.show")}
