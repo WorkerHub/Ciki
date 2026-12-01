@@ -1,4 +1,11 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react"
+import {
+  act,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within
+} from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { createMemoryRouter, RouterProvider } from "react-router"
 import { toast } from "sonner"
@@ -1599,5 +1606,126 @@ describe("阅读页次要操作收进「更多」菜单", () => {
     const readViewWrapper = readView?.closest(".min-w-0")
     expect(readViewWrapper).toHaveClass("overflow-x-clip")
     expect(readViewWrapper?.contains(commentSection!)).toBe(false)
+  })
+})
+
+describe("读态上滑冻结菜单栏集成", () => {
+  let layout: { restore: () => void } | null = null
+
+  beforeAll(() => {
+    installTiptapJsdomShims()
+  })
+
+  beforeEach(async () => {
+    await i18n.changeLanguage("zh")
+    sessionStorage.clear()
+    useAuthStore.setState({
+      user: memberUser,
+      status: "ready",
+      restricted: false
+    })
+    usePagesStore.setState({
+      tree: [],
+      spaceId: 1,
+      loading: false,
+      error: null,
+      expanded: []
+    })
+    useSpacesStore.setState({
+      spaces: [space({})],
+      status: "ready",
+      error: null,
+      currentId: 1
+    })
+    vi.mocked(pagesApi.get).mockResolvedValue(longPage())
+    vi.mocked(pagesApi.tree).mockResolvedValue([])
+  })
+
+  afterEach(() => {
+    layout?.restore()
+    layout = null
+  })
+
+  it("下滚越过页首后上滑出现冻结栏，点击「编辑」同样记录阅读位置", async () => {
+    layout = installScrollLayout()
+    renderViewInScroller("/p/1")
+    await screen.findByText("甲")
+
+    const scroller = screen.getByTestId("scroller")
+    Object.defineProperty(scroller, "clientHeight", {
+      value: 600,
+      configurable: true
+    })
+    Object.defineProperty(scroller, "scrollHeight", {
+      value: 2400,
+      configurable: true
+    })
+
+    // 先向下滚动：冻结栏不出现
+    await act(async () => {
+      scroller.scrollTop = 320
+      scroller.dispatchEvent(new Event("scroll"))
+      await new Promise<void>((resolve) => {
+        window.requestAnimationFrame(() => resolve())
+      })
+    })
+    expect(screen.queryByRole("region", { name: "页内快捷栏" })).toBeNull()
+
+    // 在中部向上滚动：冻结栏出现，只含标题 + 「编辑」
+    await act(async () => {
+      scroller.scrollTop = 250
+      scroller.dispatchEvent(new Event("scroll"))
+      await new Promise<void>((resolve) => {
+        window.requestAnimationFrame(() => resolve())
+      })
+    })
+
+    const region = await screen.findByRole("region", { name: "页内快捷栏" })
+    expect(within(region).getByText("支付服务部署手册")).toHaveClass("truncate")
+    const stickyEdit = within(region).getByRole("link", { name: "编辑" })
+    expect(stickyEdit).toHaveAttribute("href", "/p/1/edit")
+    // 冻结栏里不堆其他操作按钮
+    expect(within(region).queryByRole("button")).toBeNull()
+
+    // 点冻结栏「编辑」：同样记录 scrollAnchor（块 2，ratio ≈ 0.74）
+    await userEvent.click(stickyEdit)
+    const anchor = readScrollAnchor(1)
+    expect(anchor?.blockIndex).toBe(2)
+    expect(anchor?.ratio).toBeCloseTo(0.74)
+  })
+
+  it("只读成员在读态上滑时冻结栏不展示「编辑」入口", async () => {
+    useSpacesStore.setState({ spaces: [space({ myRole: "viewer" })] })
+    renderViewInScroller("/p/1")
+    await screen.findByText("甲")
+
+    const scroller = screen.getByTestId("scroller")
+    Object.defineProperty(scroller, "clientHeight", {
+      value: 600,
+      configurable: true
+    })
+    Object.defineProperty(scroller, "scrollHeight", {
+      value: 2400,
+      configurable: true
+    })
+
+    await act(async () => {
+      scroller.scrollTop = 320
+      scroller.dispatchEvent(new Event("scroll"))
+      await new Promise<void>((resolve) => {
+        window.requestAnimationFrame(() => resolve())
+      })
+    })
+    await act(async () => {
+      scroller.scrollTop = 250
+      scroller.dispatchEvent(new Event("scroll"))
+      await new Promise<void>((resolve) => {
+        window.requestAnimationFrame(() => resolve())
+      })
+    })
+
+    const region = await screen.findByRole("region", { name: "页内快捷栏" })
+    expect(within(region).getByText("支付服务部署手册")).toBeInTheDocument()
+    expect(within(region).queryByRole("link", { name: "编辑" })).toBeNull()
   })
 })

@@ -42,6 +42,16 @@ describe("捕获阅读位置", () => {
     })
   })
 
+  it("传入 inset 时按冻结栏下方判定线捕获位置", () => {
+    // 第 1 块顶 -50（高 100，底 50），第 2 块顶 60；inset=40 时判定线 = 24 + 40 = 64，落在第 2 块内
+    const { root } = makeScene([-400, -50, 60], 400)
+
+    expect(captureScrollAnchor(root, 40)).toEqual({
+      blockIndex: 2,
+      ratio: 0.04
+    })
+  })
+
   it("没滚动（短文）时不记位置", () => {
     const { root } = makeScene([-400, -50, 200], 0)
 

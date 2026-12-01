@@ -338,6 +338,7 @@
       "lastEditedAt": "最后编辑于 {{time}}",
       "readOnlyMember": "只读成员",
       "refresh": "刷新",
+      "stickyBar": "页内快捷栏",
       "edit": "编辑",
       "newChild": "子页面",
       "more": "更多",

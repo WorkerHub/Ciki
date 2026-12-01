@@ -51,12 +51,15 @@ function rectOf(element: Element): DOMRect {
  * 没有滚动（短文）、没有滚动容器、正文不在文档里时返回 null —— 调用方据此完全不
  * 记忆，短文的行为与改动前一致。
  */
-export function captureScrollAnchor(root: HTMLElement): ScrollAnchor | null {
+export function captureScrollAnchor(
+  root: HTMLElement,
+  inset = 0
+): ScrollAnchor | null {
   if (!root.isConnected || root.children.length === 0) return null
   const scrollParent = findScrollParent(root)
   if (!scrollParent || scrollParent.scrollTop <= 0) return null
 
-  const line = rectOf(scrollParent).top + ACTIVE_LINE
+  const line = rectOf(scrollParent).top + ACTIVE_LINE + inset
   let blockIndex = 0
   for (let index = 0; index < root.children.length; index += 1) {
     if (rectOf(root.children[index]).top <= line + 1) blockIndex = index
