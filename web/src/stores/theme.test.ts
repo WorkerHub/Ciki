@@ -625,10 +625,10 @@ describe("纸面主题按钮覆盖层与令牌契约", () => {
     const cssPath = path.resolve(import.meta.dirname, "../index.css")
     const css = fs.readFileSync(cssPath, "utf-8")
 
-    expect(css).toContain("--coral: #e2705a;")
-    expect(css).toContain("--coral-deep: #d6624b;")
-    expect(css).toContain("--coral: #e8694e;")
-    expect(css).toContain("--coral-deep: #f07a5f;")
+    expect(css).toContain("--coral: #b94c37;")
+    expect(css).toContain("--coral-deep: #b4442e;")
+    expect(css).toContain("--coral: #c94c33;")
+    expect(css).toContain("--coral-deep: #be4329;")
   })
 })
 
