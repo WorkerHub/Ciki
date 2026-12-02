@@ -5,6 +5,7 @@ import { fireEvent, render, screen } from "@testing-library/react"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import { ThemeCycleButton, ThemeStyleSegmented } from "@/components/ThemeToggle"
 import type { Me } from "@/lib/api"
+import { contrastRatio, hexToRgb, relativeLuminance } from "@/lib/color-adapt"
 import {
   applyTheme,
   isThemeStyle,
@@ -182,7 +183,7 @@ describe("主题三档（亮 / 暗 / 自动）", () => {
     expect(document.documentElement.getAttribute("data-theme")).toBe("natural")
     expect(document.documentElement.getAttribute("data-mode")).toBe("light")
     expect(isDark()).toBe(false)
-    expect(meta.getAttribute("content")).toBe("#faf6f1")
+    expect(meta.getAttribute("content")).toBe("#e9eee0")
 
     // 6. 自然 深色
     useThemeStore.getState().setStyle("natural")
@@ -190,7 +191,7 @@ describe("主题三档（亮 / 暗 / 自动）", () => {
     expect(document.documentElement.getAttribute("data-theme")).toBe("natural")
     expect(document.documentElement.getAttribute("data-mode")).toBe("dark")
     expect(isDark()).toBe(true)
-    expect(meta.getAttribute("content")).toBe("#191612")
+    expect(meta.getAttribute("content")).toBe("#17211a")
 
     // 7. 墨纸 浅色
     useThemeStore.getState().setStyle("eink")
@@ -246,8 +247,8 @@ describe("主题三档（亮 / 暗 / 自动）", () => {
     expect(THEME_META_COLORS.nova.dark).toBe("#0a0a0a")
     expect(THEME_META_COLORS.paper.light).toBe("#f7f4ee")
     expect(THEME_META_COLORS.paper.dark).toBe("#0b0c0e")
-    expect(THEME_META_COLORS.natural.light).toBe("#faf6f1")
-    expect(THEME_META_COLORS.natural.dark).toBe("#191612")
+    expect(THEME_META_COLORS.natural.light).toBe("#e9eee0")
+    expect(THEME_META_COLORS.natural.dark).toBe("#17211a")
     expect(THEME_META_COLORS.eink.light).toBe("#f5f3ea")
     expect(THEME_META_COLORS.eink.dark).toBe("#171814")
     expect(THEME_META_COLORS.notion.light).toBe("#ffffff")
@@ -283,14 +284,14 @@ describe("主题三档（亮 / 暗 / 自动）", () => {
     expect(document.documentElement.getAttribute("data-theme")).toBe("natural")
     expect(document.documentElement.getAttribute("data-mode")).toBe("light")
     expect(isDark()).toBe(false)
-    expect(meta.getAttribute("content")).toBe("#faf6f1")
+    expect(meta.getAttribute("content")).toBe("#e9eee0")
 
     // 自然 深色
     applyTheme("dark", "natural")
     expect(document.documentElement.getAttribute("data-theme")).toBe("natural")
     expect(document.documentElement.getAttribute("data-mode")).toBe("dark")
     expect(isDark()).toBe(true)
-    expect(meta.getAttribute("content")).toBe("#191612")
+    expect(meta.getAttribute("content")).toBe("#17211a")
 
     // 墨纸 浅色
     applyTheme("light", "eink")
@@ -1287,6 +1288,124 @@ describe("手绘主题专有作用域规则与契约", () => {
         if (idx === -1) continue
         const end = css.indexOf("\n}", idx)
         expect(css.slice(idx, end)).not.toContain("Maple Mono CN")
+      }
+    }
+  })
+})
+
+describe("自然主题鼠尾草雾绿配色契约", () => {
+  it("浅/暗令牌切换至鼠尾草雾绿，且无旧米白底色残留", () => {
+    const cssPath = path.resolve(import.meta.dirname, "../index.css")
+    const css = fs.readFileSync(cssPath, "utf-8")
+
+    expect(css).not.toContain("#faf6f1")
+    expect(css).not.toContain("#191612")
+
+    const htmlPath = path.resolve(import.meta.dirname, "../../index.html")
+    const html = fs.readFileSync(htmlPath, "utf-8")
+    expect(html).not.toContain("#faf6f1")
+    expect(html).not.toContain("#191612")
+    expect(html).toContain('natural: { light: "#e9eee0", dark: "#17211a" }')
+
+    const lightStart = css.indexOf('html[data-theme="natural"] {')
+    const lightEnd = css.indexOf("\n}", lightStart)
+    const lightBlock = css.slice(lightStart, lightEnd)
+    expect(lightBlock).toContain("--background: #e9eee0;")
+    expect(lightBlock).toContain("--card: #f3f5ec;")
+    expect(lightBlock).toContain("--popover: #f3f5ec;")
+    expect(lightBlock).toContain("--foreground: #26301f;")
+    expect(lightBlock).toContain("--secondary: #e2e9d4;")
+    expect(lightBlock).toContain("--muted: #d9e1cb;")
+    expect(lightBlock).toContain("--muted-foreground: #4a5943;")
+    expect(lightBlock).toContain("--accent: #c3cfb2;")
+    expect(lightBlock).toContain("--border: #b3c39c;")
+    expect(lightBlock).toContain("--input: #b3c39c;")
+    expect(lightBlock).toContain("--primary: var(--sage-deep);")
+    expect(lightBlock).toContain("--primary-foreground: #ffffff;")
+    expect(lightBlock).toContain("--ring: var(--sage-300);")
+    expect(lightBlock).toContain("--sidebar: #e9eee0;")
+    expect(lightBlock).toContain("--sidebar-accent: #d9e1cb;")
+
+    const darkStart = css.indexOf('html[data-theme="natural"].dark {')
+    const darkEnd = css.indexOf("\n}", darkStart)
+    const darkBlock = css.slice(darkStart, darkEnd)
+    expect(darkBlock).toContain("--background: #17211a;")
+    expect(darkBlock).toContain("--card: #1f2d22;")
+    expect(darkBlock).toContain("--popover: #1f2d22;")
+    expect(darkBlock).toContain("--foreground: #e6ecdd;")
+    expect(darkBlock).toContain("--secondary: #223126;")
+    expect(darkBlock).toContain("--muted: #243427;")
+    expect(darkBlock).toContain("--muted-foreground: #9db08f;")
+    expect(darkBlock).toContain("--accent: #2c4231;")
+    expect(darkBlock).toContain("--border: #3a5240;")
+    expect(darkBlock).toContain("--input: #3a5240;")
+    expect(darkBlock).toContain("--primary: var(--sage-deep);")
+    expect(darkBlock).toContain("--sage-deep: #8b9d77;")
+    expect(darkBlock).toContain("--primary-foreground: #10160e;")
+    expect(darkBlock).toContain("--sidebar: #121a14;")
+    expect(darkBlock).toContain("--sidebar-accent: #243427;")
+  })
+
+  it("浅/暗所有文字色与所在底色组合 WCAG 2.1 对比度全部 ≥ 4.5", () => {
+    const cssPath = path.resolve(import.meta.dirname, "../index.css")
+    const css = fs.readFileSync(cssPath, "utf-8")
+
+    const parseBlock = (selector: string) => {
+      const start = css.indexOf(selector)
+      const end = css.indexOf("\n}", start)
+      const block = css.slice(start, end)
+      const raw: Record<string, string> = {}
+      for (const match of block.matchAll(/--([a-z0-9-]+):\s*([^;]+);/g)) {
+        raw[match[1]] = match[2].trim()
+      }
+      const resolve = (val: string): string => {
+        const varMatch = val.match(/^var\(--([a-z0-9-]+)\)$/)
+        return varMatch ? resolve(raw[varMatch[1]]) : val
+      }
+      const resolved: Record<string, string> = {}
+      for (const [k, v] of Object.entries(raw)) {
+        resolved[k] = resolve(v)
+      }
+      return resolved
+    }
+
+    const ratio = (fg: string, bg: string) => {
+      const f = hexToRgb(fg)!
+      const b = hexToRgb(bg)!
+      return contrastRatio(
+        relativeLuminance(f[0], f[1], f[2]),
+        relativeLuminance(b[0], b[1], b[2])
+      )
+    }
+
+    for (const selector of [
+      'html[data-theme="natural"] {',
+      'html[data-theme="natural"].dark {'
+    ]) {
+      const t = parseBlock(selector)
+      const pairs: [string, string][] = [
+        [t.foreground, t.background],
+        [t["card-foreground"], t.card],
+        [t["popover-foreground"], t.popover],
+        [t["primary-foreground"], t.primary],
+        [t["secondary-foreground"], t.secondary],
+        [t["accent-foreground"], t.accent],
+        [t["muted-foreground"], t.background],
+        [t["muted-foreground"], t.card],
+        [t["muted-foreground"], t.muted],
+        [t["muted-foreground"], t.secondary],
+        [t["muted-foreground"], t.accent],
+        [t["sidebar-foreground"], t.sidebar],
+        [t["sidebar-primary-foreground"], t["sidebar-primary"]],
+        [t["sidebar-accent-foreground"], t["sidebar-accent"]],
+        [t["code-fg"], t["code-bg"]],
+        [t["code-dim"], t["code-bg"]],
+        [t["code-kw"], t["code-bg"]],
+        [t["code-str"], t["code-bg"]],
+        [t["code-type"], t["code-bg"]]
+      ]
+      for (const [fg, bg] of pairs) {
+        expect(ratio(fg, bg)).toBeGreaterThanOrEqual(4.5)
       }
     }
   })

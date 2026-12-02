@@ -361,7 +361,7 @@ html[data-theme="paper"].dark {
 }
 
 /* ------------------------------------------------------------------ *
- * 主题 3：自然（Natural，StyleKit natural-organic，大地色系）
+ * 主题 3：自然（Natural，StyleKit natural-organic，鼠尾草雾绿）
  * 浅版与暗版真源实测值映射至 Ciki 语义令牌体系
  * ------------------------------------------------------------------ */
 html[data-theme="natural"] {
@@ -383,23 +383,23 @@ html[data-theme="natural"] {
   --ochre: #d4a373;
 
   /* 语义色彩令牌 - 浅版 */
-  --background: #faf6f1;
-  --foreground: #292524;
-  --card: #ffffff;
-  --card-foreground: #292524;
-  --popover: #ffffff;
-  --popover-foreground: #292524;
+  --background: #e9eee0;
+  --foreground: #26301f;
+  --card: #f3f5ec;
+  --card-foreground: #26301f;
+  --popover: #f3f5ec;
+  --popover-foreground: #26301f;
   --primary: var(--sage-deep);
   --primary-foreground: #ffffff;
-  --secondary: #e9e0d4;
-  --secondary-foreground: #44403c;
-  --muted: #f1ebe1;
-  --muted-foreground: #78716c;
-  --accent: #e9e0d4;
-  --accent-foreground: #292524;
+  --secondary: #e2e9d4;
+  --secondary-foreground: #26301f;
+  --muted: #d9e1cb;
+  --muted-foreground: #4a5943;
+  --accent: #c3cfb2;
+  --accent-foreground: #26301f;
   --destructive: oklch(0.577 0.245 27.325);
-  --border: #e6dfd2;
-  --input: #e6dfd2;
+  --border: #b3c39c;
+  --input: #b3c39c;
   --ring: var(--sage-300);
   --chart-1: #8b9d77;
   --chart-2: #d4a373;
@@ -408,13 +408,13 @@ html[data-theme="natural"] {
   --chart-5: #292524;
 
   /* 侧栏令牌 */
-  --sidebar: #faf6f1;
-  --sidebar-foreground: #292524;
+  --sidebar: #e9eee0;
+  --sidebar-foreground: #26301f;
   --sidebar-primary: var(--sage-deep);
   --sidebar-primary-foreground: #ffffff;
-  --sidebar-accent: #f1ebe1;
-  --sidebar-accent-foreground: #292524;
-  --sidebar-border: #e6dfd2;
+  --sidebar-accent: #d9e1cb;
+  --sidebar-accent-foreground: #26301f;
+  --sidebar-border: #b3c39c;
   --sidebar-ring: var(--sage-300);
 
   /* 形状与圆角令牌：card 20px / 控件 12px / chip 999px */
@@ -427,24 +427,24 @@ html[data-theme="natural"] {
   --radius-sm: var(--r-chip, 999px);
   --radius-xl: var(--r-card, 20px);
 
-  /* 阴影柔和暖色、无内高光 */
-  --shadow-card: 0 1px 2px #44403c0a, 0 8px 24px -12px #44403c26;
-  --shadow-ctl: 0 1px 2px #44403c14;
+  /* 阴影柔和草木色、无内高光 */
+  --shadow-card: 0 1px 2px #26301f0a, 0 8px 24px -12px #26301f26;
+  --shadow-ctl: 0 1px 2px #26301f14;
   --shadow-coral: 0 1px 2px #5f70502e, 0 6px 16px -6px #5f705047;
-  --shadow-pop: 0 2px 6px #44403c14, 0 24px 48px -20px #44403c38;
+  --shadow-pop: 0 2px 6px #26301f14, 0 24px 48px -20px #26301f38;
 
   /* 无纹理 */
   --grain: 0;
   --grain-blend: normal;
 
   /* 代码块令牌 */
-  --code-bg: #efe9dd;
-  --code-fg: #292524;
-  --code-dim: #78716c;
-  --code-kw: #96603a;
-  --code-str: #5f7050;
-  --code-type: #3f7a68;
-  --code-border: rgba(41, 37, 36, 0.08);
+  --code-bg: #e2e9d4;
+  --code-fg: #26301f;
+  --code-dim: #4a5943;
+  --code-kw: #86522e;
+  --code-str: #475839;
+  --code-type: #2b6654;
+  --code-border: rgba(38, 48, 31, 0.1);
 
   /* 排版令牌 */
   --wiki-font-size: 0.9375rem;
@@ -469,30 +469,30 @@ html[data-theme="natural"].dark {
   /* 风格私有色阶 - 暗版 */
   --sage: #a3b18a;
   --sage-deep: #8b9d77;
-  --sage-300: #5f7050;
-  --sage-200: #47543c;
-  --sage-100: #333d2b;
-  --sage-50: #232a1e;
+  --sage-300: #3a5240;
+  --sage-200: #2c4231;
+  --sage-100: #243427;
+  --sage-50: #1f2d22;
   --ochre: #d4a373;
 
   /* 语义色彩令牌 - 暗版 */
-  --background: #191612;
-  --foreground: #ece7dd;
-  --card: #221e18;
-  --card-foreground: #ece7dd;
-  --popover: #221e18;
-  --popover-foreground: #ece7dd;
-  --primary: var(--sage);
-  --primary-foreground: #1c2317;
-  --secondary: #2e2a21;
-  --secondary-foreground: #d6d0c2;
-  --muted: #2e2a21;
-  --muted-foreground: #a39e93;
-  --accent: #2e2a21;
-  --accent-foreground: #ece7dd;
+  --background: #17211a;
+  --foreground: #e6ecdd;
+  --card: #1f2d22;
+  --card-foreground: #e6ecdd;
+  --popover: #1f2d22;
+  --popover-foreground: #e6ecdd;
+  --primary: var(--sage-deep);
+  --primary-foreground: #10160e;
+  --secondary: #223126;
+  --secondary-foreground: #e6ecdd;
+  --muted: #243427;
+  --muted-foreground: #9db08f;
+  --accent: #2c4231;
+  --accent-foreground: #e6ecdd;
   --destructive: oklch(0.704 0.191 22.216);
-  --border: #332e25;
-  --input: #332e25;
+  --border: #3a5240;
+  --input: #3a5240;
   --ring: var(--sage-deep);
   --chart-1: #a3b18a;
   --chart-2: #d4a373;
@@ -501,13 +501,13 @@ html[data-theme="natural"].dark {
   --chart-5: #e9e0d4;
 
   /* 侧栏令牌 */
-  --sidebar: #14120e;
-  --sidebar-foreground: #ece7dd;
-  --sidebar-primary: var(--sage);
-  --sidebar-primary-foreground: #1c2317;
-  --sidebar-accent: #2e2a21;
-  --sidebar-accent-foreground: #ece7dd;
-  --sidebar-border: #332e25;
+  --sidebar: #121a14;
+  --sidebar-foreground: #e6ecdd;
+  --sidebar-primary: var(--sage-deep);
+  --sidebar-primary-foreground: #10160e;
+  --sidebar-accent: #243427;
+  --sidebar-accent-foreground: #e6ecdd;
+  --sidebar-border: #3a5240;
   --sidebar-ring: var(--sage-deep);
 
   /* 形状与圆角令牌：card 20px / 控件 12px / chip 999px */
@@ -523,7 +523,7 @@ html[data-theme="natural"].dark {
   /* 暗版阴影：同结构、色基改黑（#00000066 / #00000080 级） */
   --shadow-card: 0 1px 2px #00000066, 0 8px 24px -12px #00000080;
   --shadow-ctl: 0 1px 2px #00000066;
-  --shadow-coral: 0 1px 2px #00000080, 0 6px 16px -6px #a3b18a66;
+  --shadow-coral: 0 1px 2px #00000080, 0 6px 16px -6px #8b9d7766;
   --shadow-pop: 0 2px 6px #00000066, 0 24px 48px -20px #000000cc;
 
   /* 无纹理 */
@@ -531,13 +531,13 @@ html[data-theme="natural"].dark {
   --grain-blend: normal;
 
   /* 代码块令牌 */
-  --code-bg: #221e18;
-  --code-fg: #ece7dd;
-  --code-dim: #a39e93;
+  --code-bg: #1f2d22;
+  --code-fg: #e6ecdd;
+  --code-dim: #9db08f;
   --code-kw: #d4a373;
   --code-str: #a3b18a;
   --code-type: #7fb3a1;
-  --code-border: rgba(236, 231, 221, 0.1);
+  --code-border: rgba(230, 236, 221, 0.1);
 
   /* 排版令牌 */
   --wiki-font-size: 0.9375rem;
