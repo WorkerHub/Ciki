@@ -409,7 +409,7 @@ html[data-theme="natural"] {
   --muted-foreground: #4a5943;
   --accent: #c3cfb2;
   --accent-foreground: #26301f;
-  --destructive: oklch(0.577 0.245 27.325);
+  --destructive: oklch(0.46 0.245 27.325);
   --border: #b3c39c;
   --input: #b3c39c;
   --ring: var(--sage-300);
