@@ -36,7 +36,7 @@ function TableAction({
       className={cn(
         "flex w-full justify-start gap-1.5 px-1.5 font-normal",
         destructive &&
-          "text-destructive hover:bg-destructive/10 hover:text-destructive"
+          "text-destructive hover:bg-destructive-tint/10 hover:text-destructive"
       )}
     >
       {Icon ? <Icon aria-hidden="true" /> : null}

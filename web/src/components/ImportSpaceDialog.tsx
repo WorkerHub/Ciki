@@ -207,7 +207,7 @@ export function ImportSpaceDialog({
 
         {phase === "preflighting" && (
           <div className="flex flex-col items-center justify-center py-10 gap-3">
-            <Loader2 className="size-8 animate-spin text-primary" />
+            <Loader2 className="size-8 animate-spin text-primary-text" />
             <span className="text-sm text-muted-foreground">
               {t("space.import.preflighting")}
             </span>
