@@ -1325,6 +1325,7 @@ describe("自然主题鼠尾草雾绿配色契约", () => {
     expect(lightBlock).toContain("--ring: var(--sage-300);")
     expect(lightBlock).toContain("--sidebar: #e9eee0;")
     expect(lightBlock).toContain("--sidebar-accent: #d9e1cb;")
+    expect(lightBlock).toContain("--destructive: oklch(0.46 0.245 27.325);")
 
     const darkStart = css.indexOf('html[data-theme="natural"].dark {')
     const darkEnd = css.indexOf("\n}", darkStart)
@@ -1408,5 +1409,97 @@ describe("自然主题鼠尾草雾绿配色契约", () => {
         expect(ratio(fg, bg)).toBeGreaterThanOrEqual(4.5)
       }
     }
+
+    const oklchToRgbTuple = (token: string): [number, number, number] => {
+      const match = token.match(
+        /^oklch\(\s*([\d.]+)\s+([\d.]+)\s+([\d.]+)\s*\)$/
+      )
+      expect(match).not.toBeNull()
+      const lightness = Number(match![1])
+      const chroma = Number(match![2])
+      const hueRad = (Number(match![3]) * Math.PI) / 180
+      const labA = chroma * Math.cos(hueRad)
+      const labB = chroma * Math.sin(hueRad)
+      const lComp = lightness + 0.3963377774 * labA + 0.2158037573 * labB
+      const mComp = lightness - 0.1055613458 * labA - 0.0638541728 * labB
+      const sComp = lightness - 0.0894841775 * labA - 1.291485548 * labB
+      const lCubed = lComp * lComp * lComp
+      const mCubed = mComp * mComp * mComp
+      const sCubed = sComp * sComp * sComp
+      const linToByte = (linear: number) => {
+        const clamped = Math.min(1, Math.max(0, linear))
+        const srgb =
+          clamped <= 0.0031308
+            ? 12.92 * clamped
+            : 1.055 * clamped ** (1 / 2.4) - 0.055
+        return Math.round(srgb * 255)
+      }
+      return [
+        linToByte(
+          +4.0767416621 * lCubed - 3.3077115913 * mCubed + 0.2309699292 * sCubed
+        ),
+        linToByte(
+          -1.2684380046 * lCubed + 2.6097574011 * mCubed - 0.3413193965 * sCubed
+        ),
+        linToByte(
+          -0.0041960863 * lCubed - 0.7034186147 * mCubed + 1.707614701 * sCubed
+        )
+      ]
+    }
+
+    const rootTokens = parseBlock(":root {")
+    const naturalLight = parseBlock('html[data-theme="natural"] {')
+    const destructiveRgb = oklchToRgbTuple(naturalLight.destructive)
+    const tintSource =
+      naturalLight["destructive-tint"] ?? rootTokens["destructive-tint"]
+    const tintRgb = oklchToRgbTuple(tintSource)
+    const destructiveFgSource =
+      naturalLight["destructive-foreground"] ??
+      rootTokens["destructive-foreground"]
+    const destructiveFgRgb = hexToRgb(destructiveFgSource)!
+
+    const tupleContrast = (
+      fgTuple: [number, number, number],
+      bgTuple: [number, number, number]
+    ) =>
+      contrastRatio(
+        relativeLuminance(fgTuple[0], fgTuple[1], fgTuple[2]),
+        relativeLuminance(bgTuple[0], bgTuple[1], bgTuple[2])
+      )
+
+    const blendOver = (
+      overlay: [number, number, number],
+      base: [number, number, number],
+      alpha: number
+    ): [number, number, number] => [
+      Math.round(overlay[0] * alpha + base[0] * (1 - alpha)),
+      Math.round(overlay[1] * alpha + base[1] * (1 - alpha)),
+      Math.round(overlay[2] * alpha + base[2] * (1 - alpha))
+    ]
+
+    const bgRgb = hexToRgb(naturalLight.background)!
+    const cardRgb = hexToRgb(naturalLight.card)!
+    const popoverRgb = hexToRgb(naturalLight.popover)!
+    const sidebarRgb = hexToRgb(naturalLight.sidebar)!
+    const mutedRgb = hexToRgb(naturalLight.muted)!
+
+    expect(tupleContrast(destructiveRgb, bgRgb)).toBeGreaterThanOrEqual(4.5)
+    expect(tupleContrast(destructiveRgb, cardRgb)).toBeGreaterThanOrEqual(4.5)
+    expect(tupleContrast(destructiveRgb, popoverRgb)).toBeGreaterThanOrEqual(
+      4.5
+    )
+    expect(tupleContrast(destructiveRgb, sidebarRgb)).toBeGreaterThanOrEqual(
+      4.5
+    )
+    expect(tupleContrast(destructiveRgb, mutedRgb)).toBeGreaterThanOrEqual(4.5)
+    expect(
+      tupleContrast(destructiveRgb, blendOver(tintRgb, bgRgb, 0.1))
+    ).toBeGreaterThanOrEqual(4.5)
+    expect(
+      tupleContrast(destructiveRgb, blendOver(tintRgb, cardRgb, 0.1))
+    ).toBeGreaterThanOrEqual(4.5)
+    expect(
+      tupleContrast(destructiveFgRgb, destructiveRgb)
+    ).toBeGreaterThanOrEqual(4.5)
   })
 })
