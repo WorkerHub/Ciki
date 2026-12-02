@@ -25,6 +25,22 @@
 }
 
 @font-face {
+  font-family: "LXGW WenKai";
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+  src: url("/fonts/lxgw-wenkai/lxgw-wenkai-regular.woff2") format("woff2");
+}
+
+@font-face {
+  font-family: "LXGW WenKai";
+  font-style: normal;
+  font-weight: 500;
+  font-display: swap;
+  src: url("/fonts/lxgw-wenkai/lxgw-wenkai-medium.woff2") format("woff2");
+}
+
+@font-face {
   font-family: "Maple Mono CN";
   font-style: normal;
   font-weight: 400;
@@ -539,11 +555,15 @@ html[data-theme="natural"].dark {
  * 浅版与暗版真源实测值映射至 Ciki 语义令牌体系
  * ------------------------------------------------------------------ */
 html[data-theme="eink"] {
-  /* 字体栈：全部沿用现行栈，不改 */
-  --font-sans-family: "Geist Variable", sans-serif;
+  /* 字体栈：正文与标题使用自托管霞鹜文楷，生僻字走现行中文回退链；等宽沿用现行栈 */
+  --font-sans-family:
+    "LXGW WenKai", "PingFang SC", "Noto Sans CJK SC", "Source Han Sans SC",
+    "Microsoft YaHei", sans-serif;
+  --font-sans: var(--font-sans-family);
   --font-mono-family: ui-monospace, monospace;
   --font-mono: var(--font-mono-family);
   --font-heading: var(--font-sans);
+  font-synthesis-weight: none;
 
   /* 语义色彩令牌 - 浅版 */
   --background: #f5f3ea;
@@ -621,8 +641,11 @@ html[data-theme="eink"] {
 }
 
 html[data-theme="eink"].dark {
-  /* 字体栈：全部沿用现行栈，不改 */
-  --font-sans-family: "Geist Variable", sans-serif;
+  /* 字体栈：正文与标题使用自托管霞鹜文楷，生僻字走现行中文回退链；等宽沿用现行栈 */
+  --font-sans-family:
+    "LXGW WenKai", "PingFang SC", "Noto Sans CJK SC", "Source Han Sans SC",
+    "Microsoft YaHei", sans-serif;
+  --font-sans: var(--font-sans-family);
   --font-mono-family: ui-monospace, monospace;
   --font-mono: var(--font-mono-family);
   --font-heading: var(--font-sans);
