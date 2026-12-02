@@ -19,23 +19,13 @@ export function setEditHandoff(handoff: Omit<EditHandoff, "fromRead">): void {
   pendingHandoff = { ...handoff, fromRead: true }
 }
 
-/** 读取但不立刻销毁交接信息（匹配 pageId 才返回），由挂载后的清理周期统一清空。 */
+/** 消费=peek 后由卸载周期统一清空：仅当 pageId 匹配时返回，由编辑页卸载时调用 clearEditHandoff 清空，避免 StrictMode 双重渲染误丢。 */
 export function peekEditHandoff(pageId: number): EditHandoff | null {
   if (!pendingHandoff || pendingHandoff.pageId !== pageId) return null
   return pendingHandoff
 }
 
-/** 消费一次交接信息：仅当 pageId 匹配时返回并清空，避免跨页串用或重复高亮。 */
-export function takeEditHandoff(pageId: number): EditHandoff | null {
-  if (!pendingHandoff || pendingHandoff.pageId !== pageId) {
-    pendingHandoff = null
-    return null
-  }
-  const current = pendingHandoff
-  pendingHandoff = null
-  return current
-}
-
+/** 清空单次交接信息，供编辑页卸载周期调用。 */
 export function clearEditHandoff(): void {
   pendingHandoff = null
 }

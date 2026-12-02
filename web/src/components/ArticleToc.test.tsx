@@ -295,6 +295,24 @@ describe("阅读页右侧索引轨", () => {
     expect(scroller.scrollTop).toBe(276)
   })
 
+  it("仅在传入 getScrollInset 时挂滚动监听，未传时保持阅读页零滚动监听", () => {
+    const root = makeContent([-200, 10, 400])
+    const scroller = document.createElement("div")
+    scroller.style.overflowY = "auto"
+    scroller.getBoundingClientRect = () => rect(0, 700)
+    scroller.appendChild(root)
+    document.body.appendChild(scroller)
+    const addSpy = vi.spyOn(scroller, "addEventListener")
+
+    const { rerender } = render(<ArticleToc items={items} contentRoot={root} />)
+    expect(addSpy.mock.calls.some(([type]) => type === "scroll")).toBe(false)
+
+    rerender(
+      <ArticleToc items={items} contentRoot={root} getScrollInset={() => 52} />
+    )
+    expect(addSpy.mock.calls.some(([type]) => type === "scroll")).toBe(true)
+  })
+
   it("同一正文根内编辑更新标题列表时保留当前激活项，不跳回第一项", () => {
     const root = makeContent([-200, 10, 400])
     const { rerender } = render(<ArticleToc items={items} contentRoot={root} />)

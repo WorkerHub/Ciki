@@ -34,6 +34,7 @@ export function ArticleToc({
   const wide = useMediaQuery(TOC_BREAKPOINT)
   const [activeId, setActiveId] = useState("")
   const navRef = useRef<HTMLElement>(null)
+  const hasScrollInset = Boolean(getScrollInset)
   const getScrollInsetRef = useRef(getScrollInset)
   getScrollInsetRef.current = getScrollInset
 
@@ -84,14 +85,18 @@ export function ArticleToc({
       rootMargin: `-${ACTIVE_LINE}px 0px -70% 0px`
     })
     for (const heading of headings) observer.observe(heading)
-    scrollRoot?.addEventListener("scroll", schedule, { passive: true })
+    if (hasScrollInset) {
+      scrollRoot?.addEventListener("scroll", schedule, { passive: true })
+    }
 
     return () => {
       observer.disconnect()
-      scrollRoot?.removeEventListener("scroll", schedule)
+      if (hasScrollInset) {
+        scrollRoot?.removeEventListener("scroll", schedule)
+      }
       if (frame) window.cancelAnimationFrame(frame)
     }
-  }, [wide, contentRoot, items])
+  }, [wide, contentRoot, items, hasScrollInset])
 
   // 换文章（或换渲染根）时回到第一项：上一页的 activeId 在新文档里位置式同名，
   // 不重置就会在新页顶部直接高亮上一页的中间小节，等观察器回调才纠正。
