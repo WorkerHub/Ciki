@@ -337,7 +337,7 @@ export function UserPage() {
                         <p className="text-sm text-foreground">
                           <Link
                             to={userPath(profile.ownerId!)}
-                            className="font-medium text-foreground underline underline-offset-4 hover:text-primary"
+                            className="font-medium text-foreground underline underline-offset-4 hover:text-primary-text"
                           >
                             {profile.ownerName?.trim()}
                           </Link>

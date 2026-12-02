@@ -194,7 +194,7 @@ export function ExcalidrawModal({
       {/* 顶部工具栏 */}
       <div className="flex h-12 items-center justify-between border-b px-4 bg-background">
         <div className="flex items-center gap-2">
-          <Palette className="h-5 w-5 text-primary" />
+          <Palette className="h-5 w-5 text-primary-text" />
           <span className="text-sm font-semibold">
             {t("editor.excalidraw.modalTitle")}
           </span>

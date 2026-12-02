@@ -82,6 +82,8 @@
   --color-ring: var(--ring);
   --color-input: var(--input);
   --color-border: var(--border);
+  --color-destructive-foreground: var(--destructive-foreground);
+  --color-destructive-tint: var(--destructive-tint);
   --color-destructive: var(--destructive);
   --color-accent-foreground: var(--accent-foreground);
   --color-accent: var(--accent);
@@ -90,6 +92,7 @@
   --color-secondary-foreground: var(--secondary-foreground);
   --color-secondary: var(--secondary);
   --color-primary-foreground: var(--primary-foreground);
+  --color-primary-text: var(--primary-text);
   --color-primary: var(--primary);
   --color-popover-foreground: var(--popover-foreground);
   --color-popover: var(--popover);
@@ -114,14 +117,17 @@
   --popover: oklch(1 0 0);
   --popover-foreground: oklch(0.145 0 0);
   --primary: oklch(0.205 0 0);
+  --primary-text: var(--primary);
   --primary-foreground: oklch(0.985 0 0);
   --secondary: oklch(0.97 0 0);
   --secondary-foreground: oklch(0.205 0 0);
   --muted: oklch(0.97 0 0);
-  --muted-foreground: oklch(0.556 0 0);
+  --muted-foreground: oklch(0.54 0 0);
   --accent: oklch(0.97 0 0);
   --accent-foreground: oklch(0.205 0 0);
-  --destructive: oklch(0.577 0.245 27.325);
+  --destructive: oklch(0.44 0.17 25.5);
+  --destructive-tint: oklch(0.577 0.245 27.325);
+  --destructive-foreground: #ffffff;
   --border: oklch(0.922 0 0);
   --input: oklch(0.922 0 0);
   --ring: oklch(0.708 0 0);
@@ -173,6 +179,8 @@ html[data-theme="nova"].dark {
   --accent: oklch(0.269 0 0);
   --accent-foreground: oklch(0.985 0 0);
   --destructive: oklch(0.704 0.191 22.216);
+  --destructive-tint: oklch(0.45 0.2 25);
+  --destructive-foreground: #141414;
   --border: oklch(1 0 0 / 10%);
   --input: oklch(1 0 0 / 15%);
   --ring: oklch(0.556 0 0);
@@ -217,22 +225,24 @@ html[data-theme="paper"] {
   --card-foreground: #2a2b2f;
   --popover: #f9f7f2;
   --popover-foreground: #2a2b2f;
-  --coral: #e2705a;
-  --coral-deep: #d6624b;
+  --coral: #b94c37;
+  --coral-deep: #b4442e;
+  --coral-text: #a8402c;
   --coral-300: #f3bcae;
   --coral-200: #f7cec0;
   --coral-100: #fae0d6;
   --coral-50: #fcece5;
   --coral-ink: #ffffff;
   --primary: var(--coral);
+  --primary-text: var(--coral-text);
   --primary-foreground: var(--coral-ink);
   --secondary: #e9e3da;
   --secondary-foreground: #434247;
   --muted: #e9e3da;
-  --muted-foreground: #77746f;
+  --muted-foreground: #676561;
   --accent: #e9e3da;
   --accent-foreground: #2a2b2f;
-  --destructive: oklch(0.577 0.245 27.325);
+  --destructive: oklch(0.44 0.17 25.5);
   --border: #dfdbd2;
   --input: #dfdbd2;
   --ring: #f3bcae;
@@ -273,7 +283,7 @@ html[data-theme="paper"] {
   /* 代码块令牌 */
   --code-bg: #e9e3da;
   --code-fg: #2a2b2f;
-  --code-dim: #77746f;
+  --code-dim: #676561;
   --code-kw: #a03e2b;
   --code-str: #845312;
   --code-type: #1d685c;
@@ -298,14 +308,16 @@ html[data-theme="paper"].dark {
   --card-foreground: #f2f0eb;
   --popover: #1a1b1f;
   --popover-foreground: #f2f0eb;
-  --coral: #e8694e;
-  --coral-deep: #f07a5f;
+  --coral: #c94c33;
+  --coral-deep: #be4329;
+  --coral-light: #f2856d;
   --coral-300: #94402e;
   --coral-200: #6e2f21;
   --coral-100: #4c2219;
   --coral-50: #271612;
   --coral-ink: #ffffff;
   --primary: var(--coral);
+  --primary-text: var(--coral-light);
   --primary-foreground: var(--coral-ink);
   --secondary: #24262b;
   --secondary-foreground: #c8c5bf;
@@ -332,7 +344,7 @@ html[data-theme="paper"].dark {
   --shadow-card: 0 1px 0 #ffffff09 inset, 0 10px 24px -14px #000000b3;
   --shadow-ctl: 0 1px 0 #ffffff0d inset, 0 1px 2px #00000066;
   --shadow-coral:
-    0 1px 0 #ffffff2e inset, 0 1px 2px #00000080, 0 6px 16px -6px #e8694e80;
+    0 1px 0 #ffffff2e inset, 0 1px 2px #00000080, 0 6px 16px -6px #c94c3380;
   --shadow-pop:
     0 1px 0 #ffffff0d inset, 0 0 0 1px #00000080, 0 30px 70px -20px #000000d9;
 
@@ -580,7 +592,7 @@ html[data-theme="eink"] {
   --muted-foreground: #555750;
   --accent: #e6e4da;
   --accent-foreground: #20211e;
-  --destructive: oklch(0.577 0.245 27.325);
+  --destructive: oklch(0.44 0.17 25.5);
   --border: #bab9b0;
   --input: #bab9b0;
   --ring: #20211e;
@@ -744,6 +756,7 @@ html[data-theme="notion"] {
   --popover: #ffffff;
   --popover-foreground: #37352f;
   --primary: #1f76cb;
+  --primary-text: #1b6cbb;
   --primary-foreground: #ffffff;
   --secondary: #f7f6f3;
   --secondary-foreground: #37352f;
@@ -751,7 +764,7 @@ html[data-theme="notion"] {
   --muted-foreground: #6e6d68;
   --accent: #efedea;
   --accent-foreground: #37352f;
-  --destructive: oklch(0.577 0.245 27.325);
+  --destructive: oklch(0.44 0.17 25.5);
   --border: #e9e9e7;
   --input: #e9e9e7;
   --ring: #9fc6ee;
@@ -796,10 +809,10 @@ html[data-theme="notion"] {
   /* 代码块令牌 */
   --code-bg: #f7f6f3;
   --code-fg: #37352f;
-  --code-dim: #787774;
-  --code-kw: #eb5757;
+  --code-dim: #71706e;
+  --code-kw: #cc3a3e;
   --code-str: #0f7b6c;
-  --code-type: #2eaadc;
+  --code-type: #0078a8;
   --code-border: rgba(55, 53, 47, 0.09);
 
   /* 排版令牌 */
@@ -931,10 +944,10 @@ html[data-theme="sketch"] {
   --secondary: #e8e2d8;
   --secondary-foreground: #2c2c2c;
   --muted: #e8e2d8;
-  --muted-foreground: #6b6b6b;
+  --muted-foreground: #646464;
   --accent: #e8e2d8;
   --accent-foreground: #2c2c2c;
-  --destructive: oklch(0.577 0.245 27.325);
+  --destructive: oklch(0.44 0.17 25.5);
   --border: #b8b0a0;
   --input: #b8b0a0;
   --ring: #2c2c2c;
@@ -977,10 +990,10 @@ html[data-theme="sketch"] {
   /* 代码块令牌 */
   --code-bg: #e8e2d8;
   --code-fg: #2c2c2c;
-  --code-dim: #6b6b6b;
-  --code-kw: var(--pencil-red);
-  --code-str: var(--pencil-green);
-  --code-type: var(--pencil-blue);
+  --code-dim: #646464;
+  --code-kw: #ba3225;
+  --code-str: #00743b;
+  --code-type: #1a699b;
   --code-border: rgba(44, 44, 44, 0.12);
 
   /* 排版令牌 */
@@ -1027,7 +1040,7 @@ html[data-theme="sketch"].dark {
   --muted-foreground: #a89f8d;
   --accent: #3a372f;
   --accent-foreground: #ece5d8;
-  --destructive: oklch(0.704 0.191 22.216);
+  --destructive: oklch(0.75 0.18 22.216);
   --border: #575344;
   --input: #575344;
   --ring: #ece5d8;
@@ -1276,7 +1289,7 @@ html[data-theme="sketch"].dark {
 }
 
 .wiki-content a {
-  color: var(--primary);
+  color: var(--primary-text);
   text-decoration: underline;
   text-underline-offset: 2px;
 }
@@ -2457,8 +2470,8 @@ html[data-theme="natural"] .wiki-content a,
 html[data-theme="eink"] .wiki-content a,
 html[data-theme="notion"] .wiki-content a,
 html[data-theme="sketch"] .wiki-content a {
-  color: var(--primary);
-  text-decoration-color: var(--primary);
+  color: var(--primary-text);
+  text-decoration-color: var(--primary-text);
 }
 
 html[data-theme="paper"] .wiki-content blockquote,

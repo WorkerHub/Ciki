@@ -371,7 +371,7 @@ export function HtmlEmbedBlockView({
             type="button"
             variant="ghost"
             size="sm"
-            className="h-8 text-xs text-destructive hover:bg-destructive/10 hover:text-destructive"
+            className="h-8 text-xs text-destructive hover:bg-destructive-tint/10 hover:text-destructive"
             onClick={handleDelete}
             data-html-embed-action=""
             data-html-embed-delete=""

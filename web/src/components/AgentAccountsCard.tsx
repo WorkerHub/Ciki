@@ -564,7 +564,7 @@ export function AgentAccountsCard() {
                             type="button"
                             size="xs"
                             variant="ghost"
-                            className="h-5 px-1 text-xs text-primary hover:underline hover:bg-transparent"
+                            className="h-5 px-1 text-xs text-primary-text hover:underline hover:bg-transparent"
                             disabled={busy}
                             onClick={() =>
                               avatarInputRefs.current[agent.id]?.click()
