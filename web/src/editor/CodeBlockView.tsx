@@ -28,6 +28,7 @@ const NO_LANGUAGE = "none"
  * 折叠栏的语言名留在左侧，「展开代码」入口在右端，
  * 展开态的「收起代码」也在右端（编辑态控件、语言 Select 与复制按钮位置不变）。
  * 展开态的复制按钮压到 size-[18px]（不高于 11px 文字行高），避免把约 27px 的紧凑栏撑高。
+ * 收起态在复制按钮同位放一个同宽同高且不可见、不可交互的占位，保证两态开关横向坐标一致。
  */
 const CODE_HEADER_BAR =
   "flex items-center justify-between gap-2 bg-[#eef1f4] px-2.5 py-1"
@@ -38,6 +39,7 @@ const CODE_HEADER_LABEL =
 const CODE_HEADER_ACTIONS = "flex shrink-0 items-center gap-1"
 const COLLAPSE_ENTRY =
   "flex items-center gap-1 rounded px-1.5 text-[11px] font-medium text-[#57606a] hover:bg-black/5"
+const COPY_BUTTON_SIZE = "size-[18px]"
 
 /**
  * 代码块 NodeView：语言角标 + 复制按钮在「编辑态与阅读态都显示」（规格 §4）。
@@ -115,6 +117,10 @@ export function CodeBlockView({
               <ChevronRight className="size-3.5 shrink-0" aria-hidden="true" />
               {t("editor.codeBlock.show")}
             </button>
+            <span
+              aria-hidden="true"
+              className={`pointer-events-none shrink-0 ${COPY_BUTTON_SIZE} max-md:size-8`}
+            />
           </div>
         </div>
       ) : (
@@ -200,7 +206,7 @@ export function CodeBlockView({
                   ? t("editor.codeBlock.copied")
                   : t("editor.codeBlock.copy")
               }
-              className="size-[18px] text-[#57606a] hover:bg-black/5"
+              className={`${COPY_BUTTON_SIZE} text-[#57606a] hover:bg-black/5`}
             >
               {copied ? (
                 <Check aria-hidden="true" />
