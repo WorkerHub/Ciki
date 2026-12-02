@@ -36,7 +36,7 @@ export const THEME_META_COLORS: Record<
   ).__THEME_META_COLORS__) || {
   nova: { light: "#ffffff", dark: "#0a0a0a" },
   paper: { light: "#f7f4ee", dark: "#0b0c0e" },
-  natural: { light: "#faf6f1", dark: "#191612" },
+  natural: { light: "#e9eee0", dark: "#17211a" },
   eink: { light: "#f5f3ea", dark: "#171814" },
   notion: { light: "#ffffff", dark: "#191919" },
   sketch: { light: "#f5f0e8", dark: "#262420" }
