@@ -24,6 +24,24 @@
     U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+2074, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
 }
 
+@font-face {
+  font-family: "Maple Mono CN";
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+  src: url("/fonts/MapleMonoCN/MapleMono-CN-Regular-9c11a171.woff2")
+    format("woff2");
+}
+
+@font-face {
+  font-family: "Maple Mono CN";
+  font-style: normal;
+  font-weight: 700;
+  font-display: swap;
+  src: url("/fonts/MapleMonoCN/MapleMono-CN-Bold-b5301389.woff2")
+    format("woff2");
+}
+
 /* Kumo 组件内部的类名写在它自己的产物里，不声明 @source 就会被 Tailwind 漏掉。 */
 @source "../node_modules/@cloudflare/kumo/dist/**/*.{js,jsx,ts,tsx}";
 
@@ -861,9 +879,14 @@ html[data-theme="notion"].dark {
  * 浅版与暗版真源实测值映射至 Ciki 语义令牌体系
  * ------------------------------------------------------------------ */
 html[data-theme="sketch"] {
-  /* 字体栈：全部沿用现行栈 */
-  --font-sans-family: "Geist Variable", sans-serif;
-  --font-mono-family: ui-monospace, monospace;
+  /* 字体栈：正文、标题、等宽三槽统一 Maple Mono CN + 中文回退链 */
+  --font-sans-family:
+    "Maple Mono CN", "PingFang SC", "Noto Sans CJK SC", "Source Han Sans SC",
+    "Microsoft YaHei", sans-serif;
+  --font-sans: var(--font-sans-family);
+  --font-mono-family:
+    "Maple Mono CN", "PingFang SC", "Noto Sans CJK SC", "Source Han Sans SC",
+    "Microsoft YaHei", ui-monospace, monospace;
   --font-mono: var(--font-mono-family);
   --font-heading: var(--font-sans);
 
@@ -949,9 +972,14 @@ html[data-theme="sketch"] {
 }
 
 html[data-theme="sketch"].dark {
-  /* 字体栈：全部沿用现行栈 */
-  --font-sans-family: "Geist Variable", sans-serif;
-  --font-mono-family: ui-monospace, monospace;
+  /* 字体栈：正文、标题、等宽三槽统一 Maple Mono CN + 中文回退链 */
+  --font-sans-family:
+    "Maple Mono CN", "PingFang SC", "Noto Sans CJK SC", "Source Han Sans SC",
+    "Microsoft YaHei", sans-serif;
+  --font-sans: var(--font-sans-family);
+  --font-mono-family:
+    "Maple Mono CN", "PingFang SC", "Noto Sans CJK SC", "Source Han Sans SC",
+    "Microsoft YaHei", ui-monospace, monospace;
   --font-mono: var(--font-mono-family);
   --font-heading: var(--font-sans);
 
@@ -2041,6 +2069,27 @@ html[data-theme="notion"]
 /* ================================================================== *
  * 手绘主题组件与细节覆盖
  * ================================================================== */
+
+/* 手绘主题标题字体栈：统一 Maple Mono CN（Bold 700），不触发合成粗体 */
+html[data-theme="sketch"] h1,
+html[data-theme="sketch"] h2,
+html[data-theme="sketch"] h3,
+html[data-theme="sketch"] h4,
+html[data-theme="sketch"] h5,
+html[data-theme="sketch"] h6,
+html[data-theme="sketch"] .font-heading {
+  font-family: var(
+    --font-heading,
+    "Maple Mono CN",
+    "PingFang SC",
+    "Noto Sans CJK SC",
+    "Source Han Sans SC",
+    "Microsoft YaHei",
+    sans-serif
+  );
+  font-weight: 700;
+}
+
 html[data-theme="sketch"] [data-slot="card"],
 html[data-theme="sketch"] .bg-card {
   border-radius: var(--r-card, 4px);

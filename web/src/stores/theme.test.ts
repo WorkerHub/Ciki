@@ -1237,4 +1237,57 @@ describe("手绘主题专有作用域规则与契约", () => {
     )
     expect(css).toMatch(/html\[data-theme="sketch"\]\s+body::after/)
   })
+
+  it("手绘主题：自托管 Maple Mono CN（400/700、swap）与三槽字体令牌齐全，其余主题不引用", () => {
+    const cssPath = path.resolve(import.meta.dirname, "../index.css")
+    const css = fs.readFileSync(cssPath, "utf-8")
+
+    expect(css).toMatch(
+      /@font-face\s*\{[^}]*font-family:\s*"Maple Mono CN";[^}]*font-weight:\s*400;[^}]*font-display:\s*swap;[^}]*\/fonts\/MapleMonoCN\/MapleMono-CN-Regular-[0-9a-f]+\.woff2/
+    )
+    expect(css).toMatch(
+      /@font-face\s*\{[^}]*font-family:\s*"Maple Mono CN";[^}]*font-weight:\s*700;[^}]*font-display:\s*swap;[^}]*\/fonts\/MapleMonoCN\/MapleMono-CN-Bold-[0-9a-f]+\.woff2/
+    )
+
+    const fontDir = path.resolve(
+      import.meta.dirname,
+      "../../public/fonts/MapleMonoCN"
+    )
+    expect(
+      fs.existsSync(path.join(fontDir, "MapleMono-CN-Regular-9c11a171.woff2"))
+    ).toBe(true)
+    expect(
+      fs.existsSync(path.join(fontDir, "MapleMono-CN-Bold-b5301389.woff2"))
+    ).toBe(true)
+    expect(fs.existsSync(path.join(fontDir, "LICENSE.txt"))).toBe(true)
+
+    for (const selector of [
+      'html[data-theme="sketch"] {',
+      'html[data-theme="sketch"].dark {'
+    ]) {
+      const start = css.indexOf(selector)
+      expect(start).toBeGreaterThan(-1)
+      const end = css.indexOf("\n}", start)
+      const block = css.slice(start, end)
+      expect(block).toContain('"Maple Mono CN"')
+      expect(block).toContain('"PingFang SC"')
+      expect(block).toContain("--font-sans-family:")
+      expect(block).toContain("--font-mono-family:")
+      expect(block).toContain("--font-heading: var(--font-sans)")
+    }
+
+    expect(css).toMatch(
+      /html\[data-theme="sketch"\]\s+h1[\s\S]*?html\[data-theme="sketch"\]\s+\.font-heading\s*\{[\s\S]*?font-weight:\s*700;/
+    )
+
+    for (const other of ["nova", "paper", "natural", "eink", "notion"]) {
+      const lightIdx = css.indexOf(`html[data-theme="${other}"] {`)
+      const darkIdx = css.indexOf(`html[data-theme="${other}"].dark {`)
+      for (const idx of [lightIdx, darkIdx]) {
+        if (idx === -1) continue
+        const end = css.indexOf("\n}", idx)
+        expect(css.slice(idx, end)).not.toContain("Maple Mono CN")
+      }
+    }
+  })
 })
