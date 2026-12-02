@@ -4,7 +4,7 @@ import { CanvasPageContext } from "@/editor/excalidraw/context"
 import { createExtensions } from "@/editor/extensions"
 import { applyJointColorAdaptation } from "@/lib/color-adapt"
 import { applyColWidthsFromColgroup } from "@/lib/table-columns"
-import { TOP_LEVEL_HEADINGS } from "@/lib/toc"
+import { syncHeadingIds } from "@/lib/toc"
 
 interface ReadViewProps {
   html: string
@@ -78,15 +78,7 @@ export function ReadView({
     }
     const root = editor.view.dom as HTMLElement
     if (headingIds && headingIds.length > 0) {
-      // 空标题在提取时被跳过（HTML 里没有文字），DOM 里 TipTap 仍会渲染它，
-      // 这里必须用同一判据跳过，否则空标题会抢走 heading-1、把后面的锚点顶偏一位。
-      const headings = Array.from(
-        root.querySelectorAll<HTMLElement>(TOP_LEVEL_HEADINGS)
-      ).filter((heading) => Boolean(heading.textContent?.trim()))
-      headingIds.forEach((id, index) => {
-        const heading = headings[index]
-        if (heading) heading.id = id
-      })
+      syncHeadingIds(root, headingIds)
     }
     applyJointColorAdaptation(root)
     onReadyRef.current?.(root)

@@ -109,7 +109,7 @@ export function restoreScrollAnchor(
  */
 export function scrollToHeading(
   target: HTMLElement,
-  options: { behavior?: ScrollBehavior } = {}
+  options: { behavior?: ScrollBehavior; inset?: number } = {}
 ): boolean {
   if (!target.isConnected) return false
   const scrollParent = findScrollParent(target)
@@ -119,10 +119,11 @@ export function scrollToHeading(
     typeof window !== "undefined" &&
     Boolean(window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches)
   const behavior = options.behavior ?? (reduceMotion ? "auto" : "smooth")
+  const inset = options.inset ?? 0
 
   const parentRect = scrollParent.getBoundingClientRect()
   const targetRect = target.getBoundingClientRect()
-  const offset = targetRect.top - (parentRect.top + ACTIVE_LINE)
+  const offset = targetRect.top - (parentRect.top + ACTIVE_LINE + inset)
   const targetScrollTop = Math.max(0, scrollParent.scrollTop + offset)
 
   if (typeof scrollParent.scrollTo === "function") {

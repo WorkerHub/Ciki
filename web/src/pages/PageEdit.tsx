@@ -1,6 +1,6 @@
+import type { Editor } from "@tiptap/core"
 import { ArrowLeft, Eye, Save, X } from "lucide-react"
 import {
-  lazy,
   Suspense,
   useCallback,
   useEffect,
@@ -24,12 +24,7 @@ import {
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Separator } from "@/components/ui/separator"
-import {
-  editorPayload,
-  parseContentJson,
-  useWikiEditor,
-  WikiEditorSurface
-} from "@/editor/Editor"
+import { LazyReadView } from "@/editor/LazyReadView"
 import { useSpaceRole } from "@/hooks/useSpaceRole"
 import {
   ApiError,
@@ -37,51 +32,180 @@ import {
   type PageContentDetail,
   pagesApi
 } from "@/lib/api"
+import { parseContentJson } from "@/lib/content-json"
+import {
+  clearEditHandoff,
+  type EditHandoff,
+  peekEditHandoff
+} from "@/lib/edit-handoff"
 import { formatTime } from "@/lib/format"
 import { pagePath, parseIdParam } from "@/lib/routes"
 import { readScrollAnchor, restoreScrollAnchor } from "@/lib/scroll-anchor"
 import { canEdit } from "@/lib/space"
-import { extractToc } from "@/lib/toc"
+import {
+  areTocItemsEqual,
+  extractToc,
+  extractTocFromDoc,
+  type TocItem
+} from "@/lib/toc"
 import { usePagesStore } from "@/stores/pages"
 import { useSpacesStore } from "@/stores/spaces"
 
-const ReadView = lazy(() =>
-  import("@/editor/ReadView").then((module) => ({
-    default: module.ReadView
-  }))
-)
+type EditorModule = typeof import("@/editor/Editor")
 
-/** 编辑页：标题 + 正文，Ctrl/⌘+S 保存，未保存离开要确认（规格 §2）。 */
-export function PageEdit() {
+let cachedEditorModule: EditorModule | null = null
+let editorModulePromise: Promise<EditorModule> | null = null
+
+function loadEditorModule(): Promise<EditorModule> {
+  if (cachedEditorModule) return Promise.resolve(cachedEditorModule)
+  if (!editorModulePromise) {
+    editorModulePromise = import("@/editor/Editor").then((module) => {
+      cachedEditorModule = module
+      return module
+    })
+  }
+  return editorModulePromise
+}
+
+const EDIT_TOC_THROTTLE_MS = 250
+const ANCHOR_HIGHLIGHT_MS = 1000
+
+/** 编辑器或正文 JSON 就绪前的只读占位视图：保持同版式与滚动位置，不闪断。 */
+function PageEditPlaceholder({
+  pageId,
+  title,
+  contentHtml
+}: {
+  pageId: number
+  title: string
+  contentHtml: string
+}) {
   const { t } = useTranslation()
-  const params = useParams<{ pageId: string }>()
-  const pageId = parseIdParam(params.pageId)
+  const navigate = useNavigate()
+  const [contentRoot, setContentRoot] = useState<HTMLElement | null>(null)
+  const toc = useMemo(() => extractToc(contentHtml), [contentHtml])
+  const headingIds = useMemo(() => toc.map((item) => item.id), [toc])
+  const anchorRestoredFor = useRef<number | null>(null)
+
+  const handleReady = useCallback(
+    (root: HTMLElement) => {
+      setContentRoot(root)
+      if (anchorRestoredFor.current === pageId) return
+      anchorRestoredFor.current = pageId
+      const anchor = readScrollAnchor(pageId)
+      if (anchor) restoreScrollAnchor(root, anchor, 0)
+    },
+    [pageId]
+  )
+
+  return (
+    <div className="space-y-3" data-edit-placeholder="">
+      <header className="space-y-2">
+        <Button
+          type="button"
+          size="sm"
+          variant="ghost"
+          onClick={() => navigate(pagePath(pageId))}
+          className="text-muted-foreground"
+        >
+          <ArrowLeft aria-hidden="true" />
+          {t("page.edit.backToRead")}
+        </Button>
+        <h1 className="font-heading text-[1.75rem] leading-tight font-semibold tracking-tight text-balance break-words">
+          {title.trim() || t("page.untitled")}
+        </h1>
+        <Separator />
+      </header>
+
+      {contentHtml.trim() ? (
+        <div className="flex">
+          <div className="min-w-0 flex-1 overflow-x-clip">
+            <Suspense
+              fallback={
+                <div className="wiki-content animate-pulse py-4">
+                  <div className="h-6 w-1/3 rounded bg-muted/40 mb-4" />
+                  <div className="h-4 w-full rounded bg-muted/30 mb-2" />
+                </div>
+              }
+            >
+              <LazyReadView
+                html={contentHtml}
+                headingIds={headingIds}
+                onReady={handleReady}
+                updateInPlace
+                pageId={pageId}
+                canWrite={false}
+              />
+            </Suspense>
+          </div>
+          <ArticleToc items={toc} contentRoot={contentRoot} />
+        </div>
+      ) : (
+        <div className="min-h-[45vh] rounded-xl border border-border bg-card px-4 py-4 shadow-xs sm:px-6 sm:py-5" />
+      )}
+    </div>
+  )
+}
+
+function EditWorkspace({
+  editorMod,
+  page,
+  pageId,
+  consumeHighlight
+}: {
+  editorMod: EditorModule
+  page: PageContentDetail
+  pageId: number
+  consumeHighlight: () => boolean
+}) {
+  const { t } = useTranslation()
   const navigate = useNavigate()
   const loadTree = usePagesStore((state) => state.load)
-  const spaces = useSpacesStore((state) => state.spaces)
-  const spacesStatus = useSpacesStore((state) => state.status)
-  const currentSpaceId = useSpacesStore((state) => state.currentId)
-  const selectSpace = useSpacesStore((state) => state.select)
-  const [page, setPage] = useState<PageContentDetail | null>(null)
-  const [title, setTitle] = useState("")
-  const [loading, setLoading] = useState(true)
-  const [loadError, setLoadError] = useState("")
-  const [reloadToken, setReloadToken] = useState(0)
+  const [title, setTitle] = useState(page.title)
   const [dirty, setDirty] = useState(false)
   const [saving, setSaving] = useState(false)
   const [saveError, setSaveError] = useState("")
   const [cancelOpen, setCancelOpen] = useState(false)
-  const [notFound, setNotFound] = useState(false)
-  const [savedAt, setSavedAt] = useState<string | null>(null)
+  const [savedAt, setSavedAt] = useState<string | null>(page.updatedAt)
   const [isPreview, setIsPreview] = useState(false)
   const [previewHtml, setPreviewHtml] = useState("")
   const [previewContentRoot, setPreviewContentRoot] =
     useState<HTMLElement | null>(null)
-  const role = useSpaceRole(page?.spaceId)
-  const readOnly = page !== null && !canEdit(role)
-  const syncedPage = useRef<number | null>(null)
+  const [editToc, setEditToc] = useState<TocItem[]>([])
+  const [editContentRoot, setEditContentRoot] = useState<HTMLElement | null>(
+    null
+  )
   /** 显式放行离开（放弃修改、或保存按钮保存成功自动返回阅读）：blocker 不能再拦。 */
   const bypassBlocker = useRef(false)
+  const editContainerRef = useRef<HTMLDivElement>(null)
+  const editTocRef = useRef<TocItem[]>([])
+  const tocTimerRef = useRef<number | null>(null)
+  const anchorRestored = useRef<number | null>(null)
+  const highlightTimerRef = useRef<number | null>(null)
+  const highlightCleanupRef = useRef<{
+    root: HTMLElement
+    onAnimationEnd: (event: AnimationEvent) => void
+    editor: Editor
+  } | null>(null)
+
+  const clearHighlight = useCallback(() => {
+    if (highlightTimerRef.current !== null) {
+      window.clearTimeout(highlightTimerRef.current)
+      highlightTimerRef.current = null
+    }
+    if (highlightCleanupRef.current) {
+      const {
+        root,
+        onAnimationEnd,
+        editor: targetEditor
+      } = highlightCleanupRef.current
+      root.removeEventListener("animationend", onAnimationEnd)
+      editorMod.setAnchorHighlightBlock(targetEditor, null)
+      highlightCleanupRef.current = null
+    }
+  }, [editorMod])
+
+  useEffect(() => clearHighlight, [clearHighlight])
 
   const previewToc = useMemo(() => extractToc(previewHtml), [previewHtml])
   const previewHeadingIds = useMemo(
@@ -89,11 +213,100 @@ export function PageEdit() {
     [previewToc]
   )
 
-  const editor = useWikiEditor({
-    contentJson: page?.contentJson ?? "",
+  const editor = editorMod.useWikiEditor({
+    contentJson: page.contentJson,
     onUpdate: () => setDirty(true),
     onError: setSaveError
   })
+
+  const getEditorScrollInset = useCallback(() => {
+    return (
+      editContainerRef.current?.querySelector<HTMLElement>(
+        "[data-editor-sticky-bar]"
+      )?.offsetHeight ?? 0
+    )
+  }, [])
+
+  const syncEditorToc = useCallback((instance: Editor) => {
+    if (instance.isDestroyed) return
+    const next = extractTocFromDoc(instance.state.doc)
+    if (!areTocItemsEqual(editTocRef.current, next)) {
+      editTocRef.current = next
+      setEditToc(next)
+    }
+  }, [])
+
+  useEffect(() => {
+    if (!editor || editor.isDestroyed) {
+      setEditContentRoot(null)
+      return
+    }
+    const root = editor.view.dom as HTMLElement
+    syncEditorToc(editor)
+    setEditContentRoot(root)
+
+    const handleUpdate = () => {
+      if (tocTimerRef.current !== null) return
+      tocTimerRef.current = window.setTimeout(() => {
+        tocTimerRef.current = null
+        syncEditorToc(editor)
+      }, EDIT_TOC_THROTTLE_MS)
+    }
+
+    editor.on("update", handleUpdate)
+    return () => {
+      editor.off("update", handleUpdate)
+      if (tocTimerRef.current !== null) {
+        window.clearTimeout(tocTimerRef.current)
+        tocTimerRef.current = null
+      }
+    }
+  }, [editor, syncEditorToc])
+
+  // 从阅读页进来时按记下的锚点落回原处（每次载入只做一次），并仅对「从阅读态点修改进入」触发一次块高亮。
+  useEffect(() => {
+    if (!editor || editor.isDestroyed || !editor.view.dom.isConnected) return
+    if (anchorRestored.current === page.id) return
+    const expected = parseContentJson(page.contentJson)?.content?.length ?? 0
+    if (expected > 0 && editor.state.doc.childCount !== expected) return
+    anchorRestored.current = page.id
+    const anchor = readScrollAnchor(page.id)
+    const shouldHighlight = consumeHighlight()
+    if (!anchor) return
+    const restored = restoreScrollAnchor(
+      editor.view.dom,
+      anchor,
+      getEditorScrollInset()
+    )
+    if (!restored || !shouldHighlight) return
+    if (
+      anchor.blockIndex < 0 ||
+      anchor.blockIndex >= editor.state.doc.childCount
+    ) {
+      return
+    }
+    clearHighlight()
+    const root = editor.view.dom as HTMLElement
+    const onAnimationEnd = (event: AnimationEvent) => {
+      if (!event.animationName || event.animationName === "wiki-anchor-flash") {
+        clearHighlight()
+      }
+    }
+    root.addEventListener("animationend", onAnimationEnd)
+    highlightCleanupRef.current = { root, onAnimationEnd, editor }
+    editorMod.setAnchorHighlightBlock(editor, anchor.blockIndex)
+    highlightTimerRef.current = window.setTimeout(
+      clearHighlight,
+      ANCHOR_HIGHLIGHT_MS
+    )
+  }, [
+    editor,
+    editorMod,
+    page,
+    clearHighlight,
+    consumeHighlight,
+    getEditorScrollInset
+  ])
 
   const enterPreview = useCallback(() => {
     if (!editor) return
@@ -105,100 +318,14 @@ export function PageEdit() {
     setIsPreview(false)
   }, [])
 
-  // biome-ignore lint/correctness/useExhaustiveDependencies: reloadToken 只是「重新加载」的触发器
-  useEffect(() => {
-    if (pageId === null) {
-      // 非数字 id：不发请求，直接落到「页面不存在」
-      setPage(null)
-      setLoading(false)
-      setNotFound(true)
-      setIsPreview(false)
-      setPreviewHtml("")
-      return
-    }
-    let alive = true
-    // 换页先把旧页状态清干净：避免把 A 的正文/标题写进 B
-    setPage(null)
-    setTitle("")
-    setDirty(false)
-    setSavedAt(null)
-    setLoadError("")
-    setNotFound(false)
-    setLoading(true)
-    setIsPreview(false)
-    setPreviewHtml("")
-    pagesApi
-      .getForEditor(pageId)
-      .then((detail) => {
-        if (!alive) return
-        setPage(detail)
-        setTitle(detail.title)
-        setSavedAt(detail.updatedAt)
-        setDirty(false)
-      })
-      .catch((error: unknown) => {
-        if (!alive) return
-        if (error instanceof ApiError && error.status === 404) setNotFound(true)
-        else setLoadError(describeApiError(error))
-      })
-      .finally(() => {
-        if (alive) setLoading(false)
-      })
-    return () => {
-      alive = false
-    }
-  }, [pageId, reloadToken])
-
-  /** 页面数据不到位就绝不允许写回：加载中、加载失败、换页途中都返回 false。 */
-  const ready = Boolean(
-    editor && page && pageId !== null && page.id === pageId && !loading
-  )
-
-  // 直链进来时空间跟着页面走（与阅读页同一口径），每个页面只同步一次
-  useEffect(() => {
-    if (!page || spacesStatus !== "ready") return
-    if (!spaces.some((space) => space.id === page.spaceId)) return
-    if (syncedPage.current === page.id) return
-    syncedPage.current = page.id
-    if (page.spaceId !== currentSpaceId) selectSpace(page.spaceId)
-  }, [page, spaces, spacesStatus, currentSpaceId, selectSpace])
-
-  // 从阅读页进来时按记下的锚点落回原处（每次载入只做一次）。
-  // 正文到位前 useEditor 会重建一次实例：DOM 没挂进文档、或顶层块数还与 contentJson
-  // 对不上时先不动手，等下一次渲染拿到的就是最终实例，否则会按空文档算错位置。
-  const anchorRestored = useRef<number | null>(null)
-  useEffect(() => {
-    if (!ready || !editor || !page) return
-    if (anchorRestored.current === page.id) return
-    if (editor.isDestroyed || !editor.view.dom.isConnected) return
-    const expected = parseContentJson(page.contentJson)?.content?.length ?? 0
-    if (editor.state.doc.childCount !== expected) return
-    anchorRestored.current = page.id
-    const anchor = readScrollAnchor(page.id)
-    if (!anchor) return
-    // 吸顶工具条会盖住判定线以上的部分：落点要压到条下面（手机上工具条三行更高，
-    // 所以量实测高度，不写常量）
-    const stickyBar = document.querySelector<HTMLElement>(
-      "[data-editor-sticky-bar]"
-    )
-    restoreScrollAnchor(editor.view.dom, anchor, stickyBar?.offsetHeight ?? 0)
-  }, [ready, editor, page])
+  const ready = Boolean(editor)
 
   const save = useCallback(async (): Promise<boolean> => {
-    if (
-      !editor ||
-      !page ||
-      pageId === null ||
-      page.id !== pageId ||
-      loading ||
-      saving
-    ) {
-      return false
-    }
+    if (!editor || saving) return false
     setSaving(true)
     setSaveError("")
     try {
-      const payload = editorPayload(editor)
+      const payload = editorMod.editorPayload(editor)
       const updated = await pagesApi.update(pageId, {
         title: title.trim() || t("page.untitled"),
         ...payload
@@ -213,11 +340,10 @@ export function PageEdit() {
     } finally {
       setSaving(false)
     }
-  }, [editor, page, pageId, loading, saving, title, loadTree, t])
+  }, [editor, editorMod, pageId, saving, title, loadTree, t])
 
   /** 取消编辑：没改动就直接回阅读态；有未保存改动先问一句，不自己丢内容。 */
   const cancelEdit = useCallback(() => {
-    if (pageId === null) return
     if (dirty) {
       setCancelOpen(true)
       return
@@ -227,7 +353,6 @@ export function PageEdit() {
 
   /** 确认放弃：不发保存请求、不生成版本，直接回阅读态（位置由阅读页的锚点恢复）。 */
   const discardChanges = useCallback(() => {
-    if (pageId === null) return
     setCancelOpen(false)
     bypassBlocker.current = true
     navigate(pagePath(pageId))
@@ -235,7 +360,6 @@ export function PageEdit() {
 
   /** 保存按钮：保存成功后自动返回阅读模式；保存失败留编辑模式并显示报错。 */
   const handleSave = useCallback(async () => {
-    if (pageId === null) return
     const ok = await save()
     if (ok) {
       bypassBlocker.current = true
@@ -273,82 +397,10 @@ export function PageEdit() {
       currentLocation.pathname !== nextLocation.pathname
   )
 
-  // 空间列表还在路上时角色未知，先别判只读：否则直链/刷新会闪一下「只读成员」
-  if (loading || spacesStatus === "loading") {
-    return (
-      <div className="space-y-4" role="status" aria-label={t("page.loading")}>
-        <div className="h-8 w-1/3 animate-pulse rounded bg-muted" />
-        <div className="h-64 animate-pulse rounded-xl bg-muted/60" />
-      </div>
-    )
-  }
-
-  if (notFound) {
-    return (
-      <div className="rounded-xl border border-dashed border-border px-6 py-10 text-center">
-        <p className="text-sm text-muted-foreground">
-          {t("page.edit.notFound")}
-        </p>
-        <Button
-          className="mt-3"
-          size="sm"
-          variant="outline"
-          onClick={() => navigate("/")}
-        >
-          {t("page.backHome")}
-        </Button>
-      </div>
-    )
-  }
-
-  // 加载失败：给重试入口，绝不渲染一个空编辑器
-  if (!page || pageId === null || page.id !== pageId) {
-    return (
-      <div className="rounded-xl border border-dashed border-border px-6 py-10 text-center">
-        <p role="alert" className="text-sm text-destructive">
-          {loadError || t("page.loadFailed")}
-        </p>
-        <p className="mt-1 text-xs text-muted-foreground">
-          {t("page.edit.loadGuard")}
-        </p>
-        <div className="mt-3 flex justify-center gap-2">
-          <Button
-            size="sm"
-            onClick={() => setReloadToken((value) => value + 1)}
-          >
-            {t("page.edit.reload")}
-          </Button>
-          <Button size="sm" variant="outline" onClick={() => navigate("/")}>
-            {t("page.backHome")}
-          </Button>
-        </div>
-      </div>
-    )
-  }
-
-  // 只读空间：不挂编辑器，只给一句说明和返回阅读的入口
-  if (readOnly && page) {
-    return (
-      <div className="rounded-xl border border-dashed border-border px-6 py-10 text-center">
-        <p className="text-sm text-muted-foreground">
-          {t("page.edit.readOnly")}
-        </p>
-        <Button
-          className="mt-3"
-          size="sm"
-          variant="outline"
-          onClick={() => navigate(pagePath(page.id))}
-        >
-          {t("page.edit.backToRead")}
-        </Button>
-      </div>
-    )
-  }
-
   return (
     <div className="space-y-3">
       {/* 编辑态顶栏与编辑器 */}
-      <div className="space-y-3" hidden={isPreview}>
+      <div ref={editContainerRef} className="space-y-3" hidden={isPreview}>
         <header className="space-y-2">
           <Button
             type="button"
@@ -378,58 +430,72 @@ export function PageEdit() {
           </p>
         </header>
 
-        {/* 全页唯一的保存入口：状态与按钮都在吸顶工具条的行尾，长文滚到哪儿都能存。 */}
-        <WikiEditorSurface
-          editor={editor}
-          error={saveError}
-          onError={setSaveError}
-          currentPageId={pageId}
-          actions={
-            <>
-              <span
-                className="whitespace-nowrap text-xs text-muted-foreground"
-                aria-live="polite"
-              >
-                {saving
-                  ? t("page.edit.saving")
-                  : dirty
-                    ? t("page.edit.unsaved")
-                    : savedAt
-                      ? t("page.edit.savedAt", { time: formatTime(savedAt) })
-                      : ""}
-              </span>
-              <Button
-                type="button"
-                size="sm"
-                variant="outline"
-                onClick={cancelEdit}
-                disabled={saving}
-              >
-                <X aria-hidden="true" />
-                {t("common.cancel")}
-              </Button>
-              <Button
-                type="button"
-                size="sm"
-                variant="outline"
-                onClick={enterPreview}
-                disabled={saving || !ready}
-              >
-                <Eye aria-hidden="true" />
-                {t("page.edit.preview")}
-              </Button>
-              <Button
-                type="button"
-                size="sm"
-                onClick={() => void handleSave()}
-                disabled={saving || !ready}
-              >
-                <Save aria-hidden="true" />
-                {t("common.save")}
-              </Button>
-            </>
-          }
-        />
+        {/* 正文列 + 右侧索引轨（与阅读态同一版式）；预览切走时卸载编辑侧 TOC，保证同一时刻只留一份。 */}
+        <div className="flex">
+          <div className="min-w-0 flex-1 overflow-x-clip">
+            {/* 全页唯一的保存入口：状态与按钮都在吸顶工具条的行尾，长文滚到哪儿都能存。 */}
+            <editorMod.WikiEditorSurface
+              editor={editor}
+              error={saveError}
+              onError={setSaveError}
+              currentPageId={pageId}
+              actions={
+                <>
+                  <span
+                    className="whitespace-nowrap text-xs text-muted-foreground"
+                    aria-live="polite"
+                  >
+                    {saving
+                      ? t("page.edit.saving")
+                      : dirty
+                        ? t("page.edit.unsaved")
+                        : savedAt
+                          ? t("page.edit.savedAt", {
+                              time: formatTime(savedAt)
+                            })
+                          : ""}
+                  </span>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    onClick={cancelEdit}
+                    disabled={saving}
+                  >
+                    <X aria-hidden="true" />
+                    {t("common.cancel")}
+                  </Button>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    onClick={enterPreview}
+                    disabled={saving || !ready}
+                  >
+                    <Eye aria-hidden="true" />
+                    {t("page.edit.preview")}
+                  </Button>
+                  <Button
+                    type="button"
+                    size="sm"
+                    onClick={() => void handleSave()}
+                    disabled={saving || !ready}
+                  >
+                    <Save aria-hidden="true" />
+                    {t("common.save")}
+                  </Button>
+                </>
+              }
+            />
+          </div>
+          {!isPreview ? (
+            <ArticleToc
+              items={editToc}
+              contentRoot={editContentRoot}
+              getScrollInset={getEditorScrollInset}
+            />
+          ) : null}
+        </div>
       </div>
 
       {/* 预览态 */}
@@ -507,11 +573,11 @@ export function PageEdit() {
                     </div>
                   }
                 >
-                  <ReadView
+                  <LazyReadView
                     html={previewHtml}
                     headingIds={previewHeadingIds}
                     onReady={setPreviewContentRoot}
-                    pageId={pageId ?? undefined}
+                    pageId={pageId}
                     canWrite={false}
                   />
                 </Suspense>
@@ -589,5 +655,212 @@ export function PageEdit() {
         </AlertDialogContent>
       </AlertDialog>
     </div>
+  )
+}
+
+/** 编辑页：标题 + 正文，Ctrl/⌘+S 保存，未保存离开要确认（规格 §2）。 */
+export function PageEdit() {
+  const { t } = useTranslation()
+  const params = useParams<{ pageId: string }>()
+  const pageId = parseIdParam(params.pageId)
+  const navigate = useNavigate()
+  const spaces = useSpacesStore((state) => state.spaces)
+  const spacesStatus = useSpacesStore((state) => state.status)
+  const currentSpaceId = useSpacesStore((state) => state.currentId)
+  const selectSpace = useSpacesStore((state) => state.select)
+  const [trackedPageId, setTrackedPageId] = useState(pageId)
+  const [handoff, setHandoff] = useState<EditHandoff | null>(() =>
+    pageId !== null ? peekEditHandoff(pageId) : null
+  )
+  const fromReadHighlightRef = useRef(Boolean(handoff?.fromRead))
+  if (trackedPageId !== pageId) {
+    const nextHandoff = pageId !== null ? peekEditHandoff(pageId) : null
+    setTrackedPageId(pageId)
+    setHandoff(nextHandoff)
+    fromReadHighlightRef.current = Boolean(nextHandoff?.fromRead)
+  }
+
+  const [editorMod, setEditorMod] = useState<EditorModule | null>(
+    () => cachedEditorModule
+  )
+  const [page, setPage] = useState<PageContentDetail | null>(null)
+  const [loading, setLoading] = useState(true)
+  const [loadError, setLoadError] = useState("")
+  const [reloadToken, setReloadToken] = useState(0)
+  const [notFound, setNotFound] = useState(false)
+  const role = useSpaceRole(page?.spaceId)
+  // 空间列表还在路上时角色未知，先别判只读：否则直链/刷新会闪一下「只读成员」
+  const readOnly = page !== null && spacesStatus !== "loading" && !canEdit(role)
+  const syncedPage = useRef<number | null>(null)
+
+  useEffect(() => () => clearEditHandoff(), [])
+
+  useEffect(() => {
+    if (editorMod) return
+    let alive = true
+    void loadEditorModule().then((mod) => {
+      if (alive) setEditorMod(mod)
+    })
+    return () => {
+      alive = false
+    }
+  }, [editorMod])
+
+  const consumeHighlight = useCallback(() => {
+    const active = fromReadHighlightRef.current
+    fromReadHighlightRef.current = false
+    return active
+  }, [])
+
+  // biome-ignore lint/correctness/useExhaustiveDependencies: reloadToken 只是「重新加载」的触发器
+  useEffect(() => {
+    if (pageId === null) {
+      // 非数字 id：不发请求，直接落到「页面不存在」
+      setPage(null)
+      setLoading(false)
+      setNotFound(true)
+      return
+    }
+    let alive = true
+    // 换页先把旧页状态清干净：避免把 A 的正文/标题写进 B
+    setPage(null)
+    setLoadError("")
+    setNotFound(false)
+    setLoading(true)
+    pagesApi
+      .getForEditor(pageId)
+      .then((detail) => {
+        if (!alive) return
+        setPage(detail)
+      })
+      .catch((error: unknown) => {
+        if (!alive) return
+        if (error instanceof ApiError && error.status === 404) setNotFound(true)
+        else setLoadError(describeApiError(error))
+      })
+      .finally(() => {
+        if (alive) setLoading(false)
+      })
+    return () => {
+      alive = false
+    }
+  }, [pageId, reloadToken])
+
+  // 直链进来时空间跟着页面走（与阅读页同一口径），每个页面只同步一次
+  useEffect(() => {
+    if (!page || spacesStatus !== "ready") return
+    if (!spaces.some((space) => space.id === page.spaceId)) return
+    if (syncedPage.current === page.id) return
+    syncedPage.current = page.id
+    if (page.spaceId !== currentSpaceId) selectSpace(page.spaceId)
+  }, [page, spaces, spacesStatus, currentSpaceId, selectSpace])
+
+  if (notFound) {
+    return (
+      <div className="rounded-xl border border-dashed border-border px-6 py-10 text-center">
+        <p className="text-sm text-muted-foreground">
+          {t("page.edit.notFound")}
+        </p>
+        <Button
+          className="mt-3"
+          size="sm"
+          variant="outline"
+          onClick={() => navigate("/")}
+        >
+          {t("page.backHome")}
+        </Button>
+      </div>
+    )
+  }
+
+  // 加载失败：给重试入口，绝不渲染一个空编辑器
+  if (!loading && (!page || pageId === null || page.id !== pageId)) {
+    return (
+      <div className="rounded-xl border border-dashed border-border px-6 py-10 text-center">
+        <p role="alert" className="text-sm text-destructive">
+          {loadError || t("page.loadFailed")}
+        </p>
+        <p className="mt-1 text-xs text-muted-foreground">
+          {t("page.edit.loadGuard")}
+        </p>
+        <div className="mt-3 flex justify-center gap-2">
+          <Button
+            size="sm"
+            onClick={() => {
+              fromReadHighlightRef.current = false
+              setHandoff(null)
+              setReloadToken((value) => value + 1)
+            }}
+          >
+            {t("page.edit.reload")}
+          </Button>
+          <Button size="sm" variant="outline" onClick={() => navigate("/")}>
+            {t("page.backHome")}
+          </Button>
+        </div>
+      </div>
+    )
+  }
+
+  // 只读空间：不挂编辑器，只给一句说明和返回阅读的入口
+  if (readOnly && page) {
+    return (
+      <div className="rounded-xl border border-dashed border-border px-6 py-10 text-center">
+        <p className="text-sm text-muted-foreground">
+          {t("page.edit.readOnly")}
+        </p>
+        <Button
+          className="mt-3"
+          size="sm"
+          variant="outline"
+          onClick={() => navigate(pagePath(page.id))}
+        >
+          {t("page.edit.backToRead")}
+        </Button>
+      </div>
+    )
+  }
+
+  const activeReady = Boolean(
+    editorMod &&
+      page &&
+      pageId !== null &&
+      page.id === pageId &&
+      !loading &&
+      spacesStatus !== "loading"
+  )
+
+  if (!activeReady) {
+    // 从阅读态进入或数据已到位但编辑器分包仍在加载时，用只读 ReadView 原地占位
+    const placeholderSource =
+      (spacesStatus !== "loading" && page ? page : null) ?? handoff
+    if (placeholderSource && pageId !== null) {
+      return (
+        <PageEditPlaceholder
+          pageId={pageId}
+          title={placeholderSource.title}
+          contentHtml={placeholderSource.contentHtml}
+        />
+      )
+    }
+    // 空间列表还在路上或冷启动直访且暂无正文时保留骨架屏，避免闪出只读或空编辑器
+    return (
+      <div className="space-y-4" role="status" aria-label={t("page.loading")}>
+        <div className="h-8 w-1/3 animate-pulse rounded bg-muted" />
+        <div className="h-64 animate-pulse rounded-xl bg-muted/60" />
+      </div>
+    )
+  }
+
+  if (!editorMod || !page || pageId === null) return null
+
+  return (
+    <EditWorkspace
+      key={page.id}
+      editorMod={editorMod}
+      page={page}
+      pageId={pageId}
+      consumeHighlight={consumeHighlight}
+    />
   )
 }

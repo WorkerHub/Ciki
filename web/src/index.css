@@ -1137,6 +1137,34 @@ html[data-theme="sketch"].dark {
   margin-bottom: 0;
 }
 
+@keyframes wiki-anchor-flash {
+  0%,
+  20% {
+    box-shadow:
+      inset 0 0 0 9999px color-mix(in oklch, var(--primary) 12%, transparent),
+      0 0 0 4px color-mix(in oklch, var(--primary) 14%, transparent);
+  }
+  100% {
+    box-shadow:
+      inset 0 0 0 9999px transparent,
+      0 0 0 4px transparent;
+  }
+}
+
+.wiki-content > .wiki-anchor-highlight {
+  border-radius: var(--radius-sm, 4px);
+  animation: wiki-anchor-flash 1s ease-out forwards;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .wiki-content > .wiki-anchor-highlight {
+    animation: none;
+    box-shadow:
+      inset 0 0 0 9999px color-mix(in oklch, var(--primary) 12%, transparent),
+      0 0 0 4px color-mix(in oklch, var(--primary) 14%, transparent);
+  }
+}
+
 .wiki-content p {
   margin: 0.625em 0;
   text-wrap: pretty;

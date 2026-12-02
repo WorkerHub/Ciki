@@ -25,6 +25,7 @@ import {
   WikiTableHeader,
   WikiTextStyle
 } from "@/editor/colors/extensions"
+import { WikiAnchorHighlight, WikiHeadingIds } from "@/editor/edit-decorations"
 import { WikiExcalidraw } from "@/editor/excalidraw/extension"
 import { WikiFontSize } from "@/editor/font-size/extensions"
 import { WikiHtmlEmbed } from "@/editor/htmlEmbed/extension"
@@ -478,7 +479,9 @@ export function createExtensions(mode: EditorMode, placeholder?: string) {
              */
             emptyNodeClass: ({ node }) =>
               node.type.name === "codeBlock" ? "" : "is-empty"
-          })
+          }),
+          WikiHeadingIds,
+          WikiAnchorHighlight
         ]
       : [])
   ]

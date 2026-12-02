@@ -267,6 +267,55 @@ describe("阅读页右侧索引轨", () => {
     })
     expect(!link.dispatchEvent(middleClick)).toBe(false)
   })
+
+  it("传入 getScrollInset 时点击跳转与滚动高亮都计入吸顶条高度", () => {
+    const root = makeContent([-200, 120, 400])
+    const scroller = document.createElement("div")
+    scroller.style.overflowY = "auto"
+    scroller.getBoundingClientRect = () => rect(48, 700)
+    scroller.appendChild(root)
+    document.body.appendChild(scroller)
+
+    render(
+      <ArticleToc items={items} contentRoot={root} getScrollInset={() => 52} />
+    )
+    const observer = FakeObserver.instances.at(-1)
+
+    // 判定线 = 48 + 24 + 52 = 124；heading-2 在 120 <= 125，因此高亮应切到 heading-2
+    act(() => observer?.trigger())
+    expect(screen.getByRole("link", { name: "配置表" })).toHaveAttribute(
+      "aria-current",
+      "location"
+    )
+
+    // 点击 heading-3 (top=400)：offset = 400 - 124 = 276
+    act(() => {
+      screen.getByRole("link", { name: "回滚" }).click()
+    })
+    expect(scroller.scrollTop).toBe(276)
+  })
+
+  it("同一正文根内编辑更新标题列表时保留当前激活项，不跳回第一项", () => {
+    const root = makeContent([-200, 10, 400])
+    const { rerender } = render(<ArticleToc items={items} contentRoot={root} />)
+    const observer = FakeObserver.instances.at(-1)
+    act(() => observer?.trigger())
+    expect(screen.getByRole("link", { name: "配置表" })).toHaveAttribute(
+      "aria-current",
+      "location"
+    )
+
+    const updatedItems: TocItem[] = [
+      items[0],
+      { id: "heading-2", level: 3, text: "配置表（已修改）" },
+      items[2]
+    ]
+    rerender(<ArticleToc items={updatedItems} contentRoot={root} />)
+
+    expect(
+      screen.getByRole("link", { name: "配置表（已修改）" })
+    ).toHaveAttribute("aria-current", "location")
+  })
 })
 
 /** 英文界面：导航的无障碍名走 locale，标题本身（用户内容）不动。 */

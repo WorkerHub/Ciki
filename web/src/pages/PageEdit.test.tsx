@@ -1,4 +1,4 @@
-import { render, screen, waitFor, within } from "@testing-library/react"
+import { act, render, screen, waitFor, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { createMemoryRouter, RouterProvider } from "react-router"
 import {
@@ -10,8 +10,9 @@ import {
   it,
   vi
 } from "vitest"
-import { ApiError, type PageContentDetail } from "@/lib/api"
 import { i18n } from "@/i18n"
+import { ApiError, type PageContentDetail } from "@/lib/api"
+import { clearEditHandoff, setEditHandoff } from "@/lib/edit-handoff"
 import { rememberScrollAnchor } from "@/lib/scroll-anchor"
 import { PageEdit } from "@/pages/PageEdit"
 import { usePagesStore } from "@/stores/pages"
@@ -840,5 +841,250 @@ describe("文档编辑页预览功能", () => {
     expect(
       within(previewToolbar).getByRole("button", { name: "Save" })
     ).toBeInTheDocument()
+  })
+})
+
+describe("编辑页占位、锚点高亮与编辑态索引", () => {
+  const tocLongPage = (): PageContentDetail => {
+    const blocks = [
+      { type: "heading", attrs: { level: 2 }, text: "一、背景" },
+      { type: "paragraph", text: "第一段正文" },
+      { type: "heading", attrs: { level: 2 }, text: "二、步骤" },
+      { type: "paragraph", text: "第二段正文" },
+      { type: "heading", attrs: { level: 3 }, text: "二.1 验证" }
+    ]
+    return {
+      ...page,
+      contentJson: JSON.stringify({
+        type: "doc",
+        content: blocks.map((block) =>
+          block.type === "heading"
+            ? {
+                type: "heading",
+                attrs: block.attrs,
+                content: [{ type: "text", text: block.text }]
+              }
+            : {
+                type: "paragraph",
+                content: [{ type: "text", text: block.text }]
+              }
+        )
+      }),
+      contentHtml:
+        "<h2>一、背景</h2><p>第一段正文</p><h2>二、步骤</h2><p>第二段正文</p><h3>二.1 验证</h3>",
+      contentText: blocks.map((block) => block.text).join("\n")
+    }
+  }
+
+  const routes = [
+    {
+      path: "/p/:pageId/edit",
+      element: (
+        <ScrollHost>
+          <PageEdit />
+        </ScrollHost>
+      )
+    },
+    { path: "/p/:pageId", element: <p>阅读页占位</p> },
+    { path: "/", element: <p>首页占位</p> }
+  ]
+
+  const renderEditInScroller = () =>
+    render(
+      <RouterProvider
+        router={createMemoryRouter(routes, { initialEntries: ["/p/1/edit"] })}
+      />
+    )
+
+  let layout: { restore: () => void } | null = null
+  const origMatchMedia = window.matchMedia
+
+  beforeAll(() => {
+    installTiptapJsdomShims()
+  })
+
+  beforeEach(async () => {
+    await i18n.changeLanguage("zh")
+    sessionStorage.clear()
+    clearEditHandoff()
+    usePagesStore.setState({
+      tree: [],
+      spaceId: 1,
+      loading: false,
+      error: null,
+      expanded: []
+    })
+    useSpacesStore.setState({
+      spaces: [space],
+      status: "ready",
+      error: null,
+      currentId: 1
+    })
+    vi.mocked(pagesApi.tree).mockResolvedValue([])
+    vi.mocked(pagesApi.update).mockReset()
+    layout = installScrollLayout()
+    window.matchMedia = ((query: string) => ({
+      matches: query.includes("1280px"),
+      media: query,
+      onchange: null,
+      addEventListener: () => {},
+      removeEventListener: () => {},
+      addListener: () => {},
+      removeListener: () => {},
+      dispatchEvent: () => false
+    })) as unknown as typeof window.matchMedia
+  })
+
+  afterEach(() => {
+    vi.useRealTimers()
+    clearEditHandoff()
+    layout?.restore()
+    layout = null
+    window.matchMedia = origMatchMedia
+  })
+
+  it("从阅读态点修改进入时：getForEditor 就绪前以只读 ReadView 原地占位并恢复位置", async () => {
+    const detail = tocLongPage()
+    let release!: (value: PageContentDetail) => void
+    vi.mocked(pagesApi.getForEditor).mockImplementation(
+      () =>
+        new Promise<PageContentDetail>((resolve) => {
+          release = resolve
+        })
+    )
+    rememberScrollAnchor(1, { blockIndex: 2, ratio: 0.5 })
+    setEditHandoff({
+      pageId: 1,
+      title: detail.title,
+      contentHtml: detail.contentHtml
+    })
+
+    renderEditInScroller()
+
+    // 未拿到 getForEditor 前：不闪骨架屏，直接展示只读占位正文与目录，且无工具条/保存按钮
+    expect(
+      await screen.findByRole("heading", { name: "二、步骤" })
+    ).toBeInTheDocument()
+    expect(screen.queryByLabelText("页面加载中")).toBeNull()
+    expect(screen.queryByLabelText("页面标题")).toBeNull()
+    expect(screen.queryByRole("button", { name: "保存" })).toBeNull()
+    expect(document.querySelector("[data-edit-placeholder]")).not.toBeNull()
+    expect(
+      screen.getByRole("navigation", { name: "本页索引" })
+    ).toBeInTheDocument()
+    await waitFor(() =>
+      expect(screen.getByTestId("scroller").scrollTop).toBeCloseTo(226)
+    )
+
+    // 数据就绪后切为可编辑状态，且占位节点退场
+    act(() => release(detail))
+    expect(await screen.findByLabelText("页面标题")).toBeInTheDocument()
+    expect(document.querySelector("[data-edit-placeholder]")).toBeNull()
+  })
+
+  it("从阅读态点修改进入且有锚点时高亮目标块并在约 1 秒后移除，切预览再回不重复触发", async () => {
+    const detail = tocLongPage()
+    vi.mocked(pagesApi.getForEditor).mockResolvedValue(detail)
+    rememberScrollAnchor(1, { blockIndex: 3, ratio: 0.25 })
+    setEditHandoff({
+      pageId: 1,
+      title: detail.title,
+      contentHtml: detail.contentHtml
+    })
+
+    const user = userEvent.setup()
+    renderEditInScroller()
+
+    await screen.findByLabelText("页面标题")
+    const root = document.querySelector(".ProseMirror.wiki-content")
+    expect(root).not.toBeNull()
+    const targetBlock = root!.children[3] as HTMLElement
+    expect(targetBlock).toHaveClass("wiki-anchor-highlight")
+    // 高亮不改 dirty 状态
+    expect(screen.queryByText("有未保存的更改")).toBeNull()
+
+    // 超过 1 秒自动移除高亮类名
+    await new Promise((resolve) => setTimeout(resolve, 1080))
+    expect(targetBlock).not.toHaveClass("wiki-anchor-highlight")
+
+    // 切预览 -> 返回编辑：只留一份 TOC，且不再重复触发高亮
+    const toolbar = screen.getByRole("toolbar")
+    await user.click(within(toolbar).getByRole("button", { name: "预览" }))
+    expect(
+      screen.getAllByRole("navigation", { name: "本页索引" })
+    ).toHaveLength(1)
+
+    await user.click(screen.getByRole("button", { name: "返回编辑" }))
+    expect(
+      screen.getAllByRole("navigation", { name: "本页索引" })
+    ).toHaveLength(1)
+    expect(targetBlock).not.toHaveClass("wiki-anchor-highlight")
+  })
+
+  it("无锚点或直链刷新进入编辑页时不触发块高亮", async () => {
+    const detail = tocLongPage()
+    vi.mocked(pagesApi.getForEditor).mockResolvedValue(detail)
+
+    // 场景 A：从阅读态进入但无锚点（短文/顶部）
+    setEditHandoff({
+      pageId: 1,
+      title: detail.title,
+      contentHtml: detail.contentHtml
+    })
+    const first = renderEditInScroller()
+    await screen.findByLabelText("页面标题")
+    expect(document.querySelector(".wiki-anchor-highlight")).toBeNull()
+    first.unmount()
+
+    // 场景 B：有 sessionStorage 锚点但无阅读交接标记（页内刷新/直链）
+    rememberScrollAnchor(1, { blockIndex: 2, ratio: 0.5 })
+    renderEditInScroller()
+    await screen.findByLabelText("页面标题")
+    expect(document.querySelector(".wiki-anchor-highlight")).toBeNull()
+    await waitFor(() =>
+      expect(screen.getByTestId("scroller").scrollTop).toBeCloseTo(226)
+    )
+  })
+
+  it("编辑态展示右侧 TOC：点击条目计入吸顶工具条高度，且编辑标题后节流同步更新", async () => {
+    const detail = tocLongPage()
+    vi.mocked(pagesApi.getForEditor).mockResolvedValue(detail)
+
+    renderEditInScroller()
+    await screen.findByLabelText("页面标题")
+
+    const nav = screen.getByRole("navigation", { name: "本页索引" })
+    const links = within(nav).getAllByRole("link")
+    expect(links.map((link) => link.textContent)).toEqual([
+      "一、背景",
+      "二、步骤",
+      "二.1 验证"
+    ])
+
+    // 模拟吸顶工具条高度 50px，点击第 3 条标题（blockIndex 4，top=400）
+    const stickyBar = document.querySelector<HTMLElement>(
+      "[data-editor-sticky-bar]"
+    )!
+    Object.defineProperty(stickyBar, "offsetHeight", {
+      value: 50,
+      configurable: true
+    })
+    await userEvent.click(within(nav).getByRole("link", { name: "二.1 验证" }))
+    // 目标线 = 0 + ACTIVE_LINE (24) + 50 = 74；top 400 - 74 = 326
+    expect(screen.getByTestId("scroller").scrollTop).toBeCloseTo(326)
+
+    // 修改文档标题后约 250ms 节流刷新 TOC
+    const root = document.querySelector(".ProseMirror.wiki-content")!
+    const heading2 = root.querySelector("#heading-2")!
+    expect(heading2).not.toBeNull()
+    heading2.textContent = "二、新步骤"
+    await waitFor(
+      () =>
+        expect(
+          within(nav).getByRole("link", { name: "二、新步骤" })
+        ).toBeInTheDocument(),
+      { timeout: 1000 }
+    )
+    expect(within(nav).queryByRole("link", { name: "二、步骤" })).toBeNull()
   })
 })
