@@ -1,3 +1,5 @@
+import type { Node as ProseMirrorNode } from "@tiptap/pm/model"
+
 /**
  * 阅读页右侧索引（TOC）：数据从详情已下发的 `contentHtml` 同步解析，
  * 不新增接口、不读 R2——正文 HTML 本来就在阅读热路径上。
@@ -24,6 +26,8 @@ export const TOC_MIN_ITEMS = 2
  */
 export const TOP_LEVEL_HEADINGS = ":scope > h1, :scope > h2, :scope > h3"
 
+const HEADING_ANCHOR_PATTERN = /^heading-\d+$/
+
 /**
  * 从正文 HTML 提取 1–3 级顶层标题；不足 2 条（含空串 / 无标题）返回空数组，
  * 调用方据此完全不渲染索引轨。
@@ -47,4 +51,68 @@ export function extractToc(contentHtml: string): TocItem[] {
   }
 
   return items.length >= TOC_MIN_ITEMS ? items : []
+}
+
+/**
+ * 从编辑器 ProseMirror 文档直接提取 1–3 级顶层标题，避免输入期间反复序列化 HTML。
+ * 判据、位置式 id 与 `TOC_MIN_ITEMS` 口径与 `extractToc` 完全一致。
+ */
+export function extractTocFromDoc(doc: ProseMirrorNode): TocItem[] {
+  const items: TocItem[] = []
+  doc.forEach((node) => {
+    if (node.type.name !== "heading") return
+    const level = Number(node.attrs?.level)
+    if (!Number.isInteger(level) || level < 1 || level > 3) return
+    const text = node.textContent.trim()
+    if (!text) return
+    items.push({ id: `heading-${items.length + 1}`, level, text })
+  })
+  return items.length >= TOC_MIN_ITEMS ? items : []
+}
+
+export function areTocItemsEqual(a: TocItem[], b: TocItem[]): boolean {
+  if (a.length !== b.length) return false
+  for (let index = 0; index < a.length; index += 1) {
+    if (
+      a[index].id !== b[index].id ||
+      a[index].level !== b[index].level ||
+      a[index].text !== b[index].text
+    ) {
+      return false
+    }
+  }
+  return true
+}
+
+/**
+ * 将位置式锚点 id（heading-1..N）同步到正文根元素的顶层非空标题上，
+ * 并清理不再属于当前列表的残留 heading-* id。
+ */
+export function syncHeadingIds(
+  root: HTMLElement,
+  headingIds: readonly string[]
+): void {
+  for (const child of root.children) {
+    if (
+      child instanceof HTMLElement &&
+      !/^H[1-3]$/.test(child.tagName) &&
+      HEADING_ANCHOR_PATTERN.test(child.id)
+    ) {
+      child.removeAttribute("id")
+    }
+  }
+  const headings = Array.from(
+    root.querySelectorAll<HTMLElement>(TOP_LEVEL_HEADINGS)
+  )
+  let activeIndex = 0
+  for (const heading of headings) {
+    const hasText = Boolean(heading.textContent?.trim())
+    const nextId = hasText ? headingIds[activeIndex] : undefined
+    if (hasText) activeIndex += 1
+    if (nextId) {
+      if (heading.id !== nextId) heading.id = nextId
+    } else if (HEADING_ANCHOR_PATTERN.test(heading.id)) {
+      heading.removeAttribute("id")
+    }
+  }
 }

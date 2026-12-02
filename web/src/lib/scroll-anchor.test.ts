@@ -217,4 +217,22 @@ describe("滚动目标标题到判定线 (scrollToHeading)", () => {
     document.body.appendChild(noScroller)
     expect(scrollToHeading(unmounted)).toBe(false)
   })
+
+  it("传入 inset 时在 ACTIVE_LINE 基础上叠加吸顶工具条高度", () => {
+    const scroller = document.createElement("div")
+    scroller.style.overflowY = "auto"
+    scroller.getBoundingClientRect = () => box(48, 600)
+    scroller.scrollTop = 100
+
+    const heading = document.createElement("h2")
+    heading.getBoundingClientRect = () => box(300, 30)
+    scroller.appendChild(heading)
+    document.body.appendChild(scroller)
+
+    // 目标线 = parentRect.top (48) + ACTIVE_LINE (24) + inset (52) = 124
+    // offset = 300 - 124 = 176 -> scrollTop = 100 + 176 = 276
+    const ok = scrollToHeading(heading, { behavior: "auto", inset: 52 })
+    expect(ok).toBe(true)
+    expect(scroller.scrollTop).toBe(276)
+  })
 })

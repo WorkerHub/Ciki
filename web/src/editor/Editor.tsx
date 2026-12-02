@@ -3,10 +3,12 @@ import { type Editor, EditorContent, useEditor } from "@tiptap/react"
 import { type ReactNode, useMemo, useRef } from "react"
 import { UntransferredImageBridge } from "@/editor/bridge/extension"
 import { EditorToolbar } from "@/editor/EditorToolbar"
+import { setAnchorHighlightBlock } from "@/editor/edit-decorations"
 import { createExtensions } from "@/editor/extensions"
 import { clampManualHtmlEmbedHeight } from "@/editor/htmlEmbed/extension"
 import { ConfluencePaste } from "@/editor/paste/paste-plugin"
 import i18n from "@/i18n"
+import { parseContentJson } from "@/lib/content-json"
 import { stripSingleColumnColwidths } from "@/lib/table-columns"
 
 export interface EditorPayload {
@@ -171,14 +173,7 @@ export function editorPayload(editor: Editor): EditorPayload {
   }
 }
 
-export function parseContentJson(contentJson: string): JSONContent | null {
-  if (!contentJson.trim()) return null
-  try {
-    return JSON.parse(contentJson) as JSONContent
-  } catch {
-    return null
-  }
-}
+export { parseContentJson, setAnchorHighlightBlock }
 
 interface UseWikiEditorOptions {
   contentJson: string

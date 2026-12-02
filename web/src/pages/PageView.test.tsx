@@ -18,8 +18,9 @@ import {
   it,
   vi
 } from "vitest"
-import { ApiError, type Me, type PageDetail, type Space } from "@/lib/api"
 import { i18n } from "@/i18n"
+import { ApiError, type Me, type PageDetail, type Space } from "@/lib/api"
+import { clearEditHandoff, peekEditHandoff } from "@/lib/edit-handoff"
 import * as scrollAnchor from "@/lib/scroll-anchor"
 import { readScrollAnchor, rememberScrollAnchor } from "@/lib/scroll-anchor"
 import { PageView } from "@/pages/PageView"
@@ -505,6 +506,7 @@ describe("阅读页按空间角色收口写入口", () => {
     }
 
     it("点「编辑」时记下判定线上最近的块", async () => {
+      clearEditHandoff()
       vi.mocked(pagesApi.get).mockResolvedValue(longPage())
       renderWithLayout()
       await screen.findByText("甲")
@@ -517,6 +519,12 @@ describe("阅读页按空间角色收口写入口", () => {
       const anchor = readScrollAnchor(1)
       expect(anchor?.blockIndex).toBe(2)
       expect(anchor?.ratio).toBeCloseTo(0.74)
+      expect(peekEditHandoff(1)).toEqual({
+        pageId: 1,
+        title: "支付服务部署手册",
+        contentHtml: longPage().contentHtml,
+        fromRead: true
+      })
     })
 
     it("短文（没滚动）点「编辑」不记位置", async () => {
@@ -1688,10 +1696,17 @@ describe("读态上滑冻结菜单栏集成", () => {
     expect(within(region).queryByRole("button")).toBeNull()
 
     // 点冻结栏「编辑」：同样记录 scrollAnchor（块 2，ratio ≈ 0.74）
+    clearEditHandoff()
     await userEvent.click(stickyEdit)
     const anchor = readScrollAnchor(1)
     expect(anchor?.blockIndex).toBe(2)
     expect(anchor?.ratio).toBeCloseTo(0.74)
+    expect(peekEditHandoff(1)).toEqual({
+      pageId: 1,
+      title: "支付服务部署手册",
+      contentHtml: longPage().contentHtml,
+      fromRead: true
+    })
   })
 
   it("只读成员在读态上滑时冻结栏不展示「编辑」入口", async () => {

@@ -10,7 +10,6 @@ import {
   Trash2
 } from "lucide-react"
 import {
-  lazy,
   Suspense,
   useCallback,
   useEffect,
@@ -24,11 +23,10 @@ import { toast } from "sonner"
 import { ArticleToc } from "@/components/ArticleToc"
 import { BackToTop } from "@/components/BackToTop"
 import { CreatePageDialog } from "@/components/CreatePageDialog"
-import { ReadStickyBar } from "@/components/ReadStickyBar"
 import { CommentSection } from "@/components/comments/CommentSection"
 import { MovePageDialog } from "@/components/MovePageDialog"
+import { ReadStickyBar } from "@/components/ReadStickyBar"
 import { UserAvatar } from "@/components/UserAvatar"
-import { formatAgentOwnerTooltip } from "@/lib/agent-display"
 import {
   AlertDialog,
   AlertDialogAction,
@@ -63,13 +61,16 @@ import {
   TooltipProvider,
   TooltipTrigger
 } from "@/components/ui/tooltip"
+import { LazyReadView } from "@/editor/LazyReadView"
 import { useSpaceRole } from "@/hooks/useSpaceRole"
+import { formatAgentOwnerTooltip } from "@/lib/agent-display"
 import {
   ApiError,
   describeApiError,
   type PageDetail,
   pagesApi
 } from "@/lib/api"
+import { setEditHandoff } from "@/lib/edit-handoff"
 import { formatDate } from "@/lib/format"
 import { downloadPageMarkdown } from "@/lib/markdown-download"
 import { pageEditPath, pagePath, parseIdParam, userPath } from "@/lib/routes"
@@ -90,12 +91,6 @@ import { useSpacesStore } from "@/stores/spaces"
 
 /** 切回标签页自动刷新的节流窗口：短时间内反复切回不重复打接口。 */
 const AUTO_REFRESH_THROTTLE_MS = 10_000
-
-const ReadView = lazy(() =>
-  import("@/editor/ReadView").then((module) => ({
-    default: module.ReadView
-  }))
-)
 
 function BylineAuthorAvatar({
   username,
@@ -222,6 +217,11 @@ export function PageView() {
         page.id,
         contentRoot ? captureScrollAnchor(contentRoot, inset) : null
       )
+      setEditHandoff({
+        pageId: page.id,
+        title: page.title,
+        contentHtml: page.contentHtml
+      })
     },
     [page, contentRoot]
   )
@@ -649,7 +649,7 @@ export function PageView() {
                   </div>
                 }
               >
-                <ReadView
+                <LazyReadView
                   html={page.contentHtml}
                   headingIds={headingIds}
                   onReady={handleContentReady}
