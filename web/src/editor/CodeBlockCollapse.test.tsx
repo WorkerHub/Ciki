@@ -196,6 +196,34 @@ describe("阅读页代码块折叠（三态）", () => {
     }
   })
 
+  it("展开态与收起态顶栏共用垂直内边距与开关类名，复制按钮不撑高顶栏", async () => {
+    const user = userEvent.setup()
+    const { container } = render(
+      <ReadView html={codeHtml("select 1;", "true")} />
+    )
+    const expand = await screen.findByRole("button", { name: /展开代码/ })
+    const collapsedHeader =
+      container.querySelector<HTMLElement>("[data-code-header]")
+    if (!collapsedHeader) throw new Error("折叠栏头部没渲染出来")
+
+    const expandClassName = expand.className
+    expect(collapsedHeader).toHaveClass("items-center", "py-1")
+    expect(expand).not.toHaveClass("py-1")
+
+    await user.click(expand)
+
+    const expandedHeader =
+      container.querySelector<HTMLElement>("[data-code-header]")
+    if (!expandedHeader) throw new Error("展开栏头部没渲染出来")
+    const collapse = screen.getByRole("button", { name: /收起代码/ })
+    const copy = screen.getByRole("button", { name: "复制代码" })
+
+    expect(expandedHeader).toHaveClass("items-center", "py-1")
+    expect(collapse.className).toBe(expandClassName)
+    expect(copy).toHaveClass("size-[18px]")
+    expect(copy).not.toHaveClass("size-6")
+  })
+
   it("无语言名的折叠块只有「展开代码」，不写「纯文本」", async () => {
     render(<ReadView html={codeHtml(lines(30))} />)
     expect(

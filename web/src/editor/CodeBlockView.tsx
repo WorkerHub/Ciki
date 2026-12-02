@@ -22,17 +22,21 @@ import { resolveInitialCollapsed } from "@/lib/code-block-collapse"
 const NO_LANGUAGE = "none"
 
 /**
- * 折叠栏与「展开代码/收起代码」入口共用一套外观（11px、浅色、悬停变深），
- * 位置都固定在代码块顶那条栏的右侧：折叠栏的语言名留在左侧，「展开代码」入口在右端，
+ * 折叠栏与展开头部共用同一套布局、垂直内边距（py-1）与垂直居中（items-center），
+ * 「展开代码/收起代码」入口也共用同一套外观（11px、浅色、悬停变深，不带 py-1，
+ * 以免叠在外层 py-1 上把栏撑高），位置都固定在代码块顶栏右侧：
+ * 折叠栏的语言名留在左侧，「展开代码」入口在右端，
  * 展开态的「收起代码」也在右端（编辑态控件、语言 Select 与复制按钮位置不变）。
- * 「展开代码」按钮不带垂直内边距：折叠栏外层已有 py-1，按钮再加 py-1 会让折叠栏
- * 比改前高约 8px，违反「收起后高度与改前一致」。类名各自完整，不靠覆盖。
+ * 展开态的复制按钮压到 size-[18px]（不高于 11px 文字行高），避免把约 27px 的紧凑栏撑高。
  */
-const COLLAPSE_BAR =
+const CODE_HEADER_BAR =
   "flex items-center justify-between gap-2 bg-[#eef1f4] px-2.5 py-1"
+const CODE_HEADER_EXPANDED_BORDER =
+  "border-b border-[color-mix(in_oklch,var(--border)_65%,transparent)]"
+const CODE_HEADER_LABEL =
+  "flex min-w-0 items-center gap-1.5 text-[11px] font-medium text-[#57606a]"
+const CODE_HEADER_ACTIONS = "flex shrink-0 items-center gap-1"
 const COLLAPSE_ENTRY =
-  "flex items-center gap-1 rounded px-1.5 py-1 text-[11px] font-medium text-[#57606a] hover:bg-black/5"
-const COLLAPSE_BAR_ENTRY =
   "flex items-center gap-1 rounded px-1.5 text-[11px] font-medium text-[#57606a] hover:bg-black/5"
 
 /**
@@ -89,24 +93,24 @@ export function CodeBlockView({
     <NodeViewWrapper className="code-block" data-code-block="">
       {collapsed ? (
         <div
-          className={COLLAPSE_BAR}
+          className={CODE_HEADER_BAR}
           contentEditable={false}
           data-code-header=""
         >
-          <div className="flex min-w-0 items-center gap-1.5 text-[11px] font-medium text-[#57606a]">
+          <div className={CODE_HEADER_LABEL}>
             {language ? (
               <span className="truncate" data-code-language="">
                 {languageLabel(language)}
               </span>
             ) : null}
           </div>
-          <div className="flex shrink-0 items-center gap-1">
+          <div className={CODE_HEADER_ACTIONS}>
             <button
               type="button"
               onClick={() => setOpened(true)}
               aria-expanded={false}
               aria-controls={panelId}
-              className={COLLAPSE_BAR_ENTRY}
+              className={COLLAPSE_ENTRY}
             >
               <ChevronRight className="size-3.5 shrink-0" aria-hidden="true" />
               {t("editor.codeBlock.show")}
@@ -115,17 +119,17 @@ export function CodeBlockView({
         </div>
       ) : (
         <div
-          className="flex items-center justify-between gap-2 border-b border-[color-mix(in_oklch,var(--border)_65%,transparent)] bg-[#eef1f4] px-2.5 py-1"
+          className={`${CODE_HEADER_BAR} ${CODE_HEADER_EXPANDED_BORDER}`}
           contentEditable={false}
           data-code-header=""
         >
-          <div className="flex min-w-0 items-center gap-1.5 text-[11px] font-medium text-[#57606a]">
+          <div className={CODE_HEADER_LABEL}>
             <Code2 className="size-3.5 shrink-0" aria-hidden="true" />
             <span className="truncate" data-code-language="">
               {languageLabel(language) ?? t("editor.languages.plaintext")}
             </span>
           </div>
-          <div className="flex shrink-0 items-center gap-1">
+          <div className={CODE_HEADER_ACTIONS}>
             {collapsible ? (
               <button
                 type="button"
@@ -196,7 +200,7 @@ export function CodeBlockView({
                   ? t("editor.codeBlock.copied")
                   : t("editor.codeBlock.copy")
               }
-              className="text-[#57606a] hover:bg-black/5"
+              className="size-[18px] text-[#57606a] hover:bg-black/5"
             >
               {copied ? (
                 <Check aria-hidden="true" />
