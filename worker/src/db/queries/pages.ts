@@ -90,6 +90,47 @@ export async function getPageRow(
     .first<PageRow>()
 }
 
+export interface AncestorRow {
+  id: number
+  title: string
+}
+
+/**
+ * 向上取祖先链（不含自身，根 → 直接父页）。顶层页（`parent_id` 为 NULL）
+ * 返回空数组。递归每一步都要求节点未软删且同空间：遇到软删、跨空间或
+ * `parent_id` 悬空（指向不存在的 id）时链路在该点截断，不报错。
+ */
+export async function listAncestors(
+  db: D1Database,
+  prefix: string,
+  pageId: number,
+  spaceId: number
+): Promise<AncestorRow[]> {
+  const table = pagesTable(prefix)
+  const rows = await db
+    .prepare(
+      `WITH RECURSIVE anc(id, title, parent_id, depth) AS (
+         SELECT id, title, parent_id, 0
+           FROM ${table}
+          WHERE id = ? AND space_id = ? AND deleted_at IS NULL
+         UNION ALL
+         SELECT p.id, p.title, p.parent_id, anc.depth + 1
+           FROM anc
+           JOIN ${table} p
+             ON p.id = anc.parent_id
+            AND p.space_id = ?
+            AND p.deleted_at IS NULL
+       )
+       SELECT id, title
+         FROM anc
+        WHERE id != ?
+        ORDER BY depth DESC`
+    )
+    .bind(pageId, spaceId, spaceId, pageId)
+    .all<AncestorRow>()
+  return rows.results
+}
+
 export async function listChildren(
   db: D1Database,
   prefix: string,

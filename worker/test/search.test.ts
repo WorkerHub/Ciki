@@ -12,6 +12,7 @@ interface SearchResult {
     pageId: string
     title: string
     snippet: string
+    ancestors: Array<{ id: number; title: string }>
     updatedAt: string
     spaceId: string
     spaceName: string
@@ -33,6 +34,32 @@ async function createPage(
       title,
       ...(spaceId ? { spaceId } : {}),
       parentId: null,
+      contentJson: JSON.stringify({ type: "doc" }),
+      contentHtml: `<p>${contentText}</p>`,
+      contentText
+    },
+    cookie
+  )
+  expect(res.status).toBe(201)
+  return (await res.json()) as { id: string; title: string }
+}
+
+async function createChildPage(
+  env: Parameters<typeof adminSession>[0],
+  cookie: string,
+  title: string,
+  contentText: string,
+  parentId: string,
+  spaceId?: string
+) {
+  const res = await jsonRequest(
+    env,
+    "POST",
+    "/api/pages",
+    {
+      title,
+      ...(spaceId ? { spaceId } : {}),
+      parentId,
       contentJson: JSON.stringify({ type: "doc" }),
       contentHtml: `<p>${contentText}</p>`,
       contentText
@@ -583,5 +610,112 @@ describe("搜索：可选 spaceId 过滤", () => {
       expect(ids).toContain(page1.id)
       expect(ids).toContain(page2.id)
     }
+  })
+})
+
+describe("搜索：祖先链 ancestors 与空正文片段", () => {
+  it("有父页的结果给出根到直接父页的完整祖先链", async () => {
+    const { env } = await initializedContext()
+    const admin = await adminSession(env)
+    const root = await createPage(env, admin, "根页面", "根正文")
+    const mid = await createChildPage(env, admin, "中间页", "中间正文", root.id)
+    const leaf = await createChildPage(env, admin, "叶子页", "叶子正文", mid.id)
+
+    const result = await search(env, admin, "叶子页")
+    expect(result.results.map((item) => item.pageId)).toEqual([leaf.id])
+    expect(result.results[0].ancestors).toEqual([
+      { id: Number(root.id), title: "根页面" },
+      { id: Number(mid.id), title: "中间页" }
+    ])
+  })
+
+  it("顶层页 ancestors 为空数组", async () => {
+    const { env } = await initializedContext()
+    const admin = await adminSession(env)
+    await createPage(env, admin, "顶层页", "顶层正文")
+
+    const result = await search(env, admin, "顶层页")
+    expect(result.results).toHaveLength(1)
+    expect(result.results[0].ancestors).toEqual([])
+  })
+
+  it("同名页可凭 ancestors 区分归属", async () => {
+    const { env } = await initializedContext()
+    const admin = await adminSession(env)
+    const parentA = await createPage(env, admin, "父甲", "甲正文")
+    const parentB = await createPage(env, admin, "父乙", "乙正文")
+    const childA = await createChildPage(
+      env,
+      admin,
+      "同名页",
+      "子甲正文",
+      parentA.id
+    )
+    const childB = await createChildPage(
+      env,
+      admin,
+      "同名页",
+      "子乙正文",
+      parentB.id
+    )
+
+    const result = await search(env, admin, "同名页")
+    const byId = new Map(result.results.map((item) => [item.pageId, item]))
+    expect(byId.get(childA.id)?.ancestors).toEqual([
+      { id: Number(parentA.id), title: "父甲" }
+    ])
+    expect(byId.get(childB.id)?.ancestors).toEqual([
+      { id: Number(parentB.id), title: "父乙" }
+    ])
+  })
+
+  it("编号置顶命中同样带 ancestors，空间过滤后不变", async () => {
+    const { env } = await initializedContext()
+    const admin = await adminSession(env)
+
+    const spaceRes = await jsonRequest(
+      env,
+      "POST",
+      "/api/spaces",
+      { name: "祖先空间" },
+      admin
+    )
+    expect(spaceRes.status).toBe(201)
+    const space = (await spaceRes.json()) as { id: string }
+    const root = await createPage(env, admin, "空间根", "根正文", space.id)
+    const child = await createChildPage(
+      env,
+      admin,
+      "空间子页",
+      "子正文",
+      root.id,
+      space.id
+    )
+
+    const exact = await search(env, admin, child.id, undefined, space.id)
+    expect(exact.results[0]).toMatchObject({
+      pageId: child.id,
+      ancestors: [{ id: Number(root.id), title: "空间根" }]
+    })
+  })
+
+  it("空正文页面命中标题时片段为空，不重复标题", async () => {
+    const { env } = await initializedContext()
+    const admin = await adminSession(env)
+    const page = await createPage(env, admin, "空正文父页", "")
+
+    const result = await search(env, admin, "空正文父页")
+    expect(result.results.map((item) => item.pageId)).toEqual([page.id])
+    expect(result.results[0].snippet).toBe("")
+  })
+
+  it("空正文页面被编号置顶命中时置顶在、片段为空", async () => {
+    const { env } = await initializedContext()
+    const admin = await adminSession(env)
+    const page = await createPage(env, admin, "空正文编号页", "")
+
+    const result = await search(env, admin, page.id)
+    expect(result.results[0].pageId).toBe(page.id)
+    expect(result.results[0].snippet).toBe("")
   })
 })
