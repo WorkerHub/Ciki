@@ -1284,6 +1284,15 @@ html[data-theme="sketch"].dark {
   list-style: decimal;
 }
 
+/*
+ * 阅读态顶层有序列表的标记悬挂空间：两位数标记连默认间距宽过 1.5em 的缩进区，
+ * 溢出的左缘被正文列 overflow-x: clip 裁掉（十位「1」的左上旗标丢失 → L 形）。
+ * 只加宽阅读容器里的顶层列表；嵌套列表已由父级缩进兜住，不受裁切、不跟随加宽。
+ */
+[data-readview-container] .wiki-content > ol {
+  padding-left: 2.5em;
+}
+
 .wiki-content li > p {
   margin: 0.2em 0;
 }
