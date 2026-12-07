@@ -1284,6 +1284,18 @@ html[data-theme="sketch"].dark {
   list-style: decimal;
 }
 
+/*
+ * 阅读态正文列的 overflow-x: clip 裁剪边界原本贴着正文左缘，列表 ::marker
+ * 向左悬挂的头部越出边界被裁（两位数起十位「1」左上旗标丢失 → L 形）。
+ * 给裁剪容器左侧让出 1em 缓冲，负外边距等量拉回：正文与标题列位置不动、
+ * ol 与 ul 缩进保持对齐（正文左边缘零漂移），标记悬挂进缓冲区内不再被裁。
+ * 已知限制：缓冲按三位数留量，四位数（1000+）标记仍会越界被裁。
+ */
+[data-readview-container] {
+  margin-left: -1em;
+  padding-left: 1em;
+}
+
 .wiki-content li > p {
   margin: 0.2em 0;
 }
