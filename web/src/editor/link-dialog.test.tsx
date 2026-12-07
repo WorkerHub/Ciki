@@ -56,7 +56,8 @@ function result(
     snippet: `${title} 的正文片段`,
     updatedAt: "2026-11-13T00:00:00.000Z",
     spaceId: 1,
-    spaceName
+    spaceName,
+    ancestors: []
   }
 }
 

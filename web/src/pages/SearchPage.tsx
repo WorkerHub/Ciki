@@ -6,6 +6,12 @@ import { Link, useSearchParams } from "react-router"
 import { SearchBox } from "@/components/SearchBox"
 import { Badge } from "@/components/ui/badge"
 import {
+  Breadcrumb,
+  BreadcrumbItem,
+  BreadcrumbList,
+  BreadcrumbSeparator
+} from "@/components/ui/breadcrumb"
+import {
   Select,
   SelectContent,
   SelectItem,
@@ -183,14 +189,36 @@ export function SearchPage() {
                         {result.spaceName}
                       </Badge>
                     ) : null}
+                    {result.ancestors.length > 0 ? (
+                      <Breadcrumb>
+                        <BreadcrumbList className="font-normal">
+                          {result.ancestors.map((ancestor, index) => (
+                            <BreadcrumbItem key={ancestor.id}>
+                              <BreadcrumbSeparator />
+                              <span
+                                className={
+                                  index === result.ancestors.length - 1
+                                    ? "max-w-[40ch] truncate"
+                                    : "max-w-[24ch] truncate"
+                                }
+                              >
+                                {ancestor.title}
+                              </span>
+                            </BreadcrumbItem>
+                          ))}
+                        </BreadcrumbList>
+                      </Breadcrumb>
+                    ) : null}
                   </span>
                   <span className="text-[11px] text-muted-foreground">
                     {formatRelative(result.updatedAt)}
                   </span>
                 </div>
-                <p className="mt-1 line-clamp-2 text-sm text-muted-foreground">
-                  {highlight(result.snippet, query)}
-                </p>
+                {result.snippet ? (
+                  <p className="mt-1 line-clamp-2 text-sm text-muted-foreground">
+                    {highlight(result.snippet, query)}
+                  </p>
+                ) : null}
               </Link>
             </li>
           ))}

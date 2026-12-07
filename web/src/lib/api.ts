@@ -742,6 +742,8 @@ export interface SearchResult {
   /** 全空间搜索：结果自带所属空间，前端据此标注。 */
   spaceId: number
   spaceName: string
+  /** 祖先链（根 → 直接父页），顶层页为空数组；不含首页段与自身。 */
+  ancestors: Array<{ id: number; title: string }>
 }
 
 export interface SearchResponse {
