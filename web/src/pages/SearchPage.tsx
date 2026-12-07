@@ -6,6 +6,11 @@ import { Link, useSearchParams } from "react-router"
 import { SearchBox } from "@/components/SearchBox"
 import { Badge } from "@/components/ui/badge"
 import {
+  BreadcrumbItem,
+  BreadcrumbList,
+  BreadcrumbSeparator
+} from "@/components/ui/breadcrumb"
+import {
   Select,
   SelectContent,
   SelectItem,
@@ -166,34 +171,57 @@ export function SearchPage() {
         />
       ) : (
         <ul className="divide-y divide-border rounded-xl border border-border">
-          {data?.results.map((result) => (
-            <li key={result.pageId}>
-              <Link
-                to={pagePath(result.pageId)}
-                className="block px-4 py-3 transition-colors hover:bg-accent/60"
-              >
-                <div className="flex flex-wrap items-baseline justify-between gap-2">
-                  <span className="flex flex-wrap items-center gap-1.5 font-medium">
-                    {highlight(result.title, query)}
-                    {result.spaceName ? (
-                      <Badge
-                        variant="outline"
-                        className="text-[10px] font-normal"
-                      >
-                        {result.spaceName}
-                      </Badge>
-                    ) : null}
-                  </span>
-                  <span className="text-[11px] text-muted-foreground">
-                    {formatRelative(result.updatedAt)}
-                  </span>
-                </div>
-                <p className="mt-1 line-clamp-2 text-sm text-muted-foreground">
-                  {highlight(result.snippet, query)}
-                </p>
-              </Link>
-            </li>
-          ))}
+          {data?.results.map((result) => {
+            const ancestors = result.ancestors ?? []
+            return (
+              <li key={result.pageId}>
+                <Link
+                  to={pagePath(result.pageId)}
+                  className="block px-4 py-3 transition-colors hover:bg-accent/60"
+                >
+                  <div className="flex flex-wrap items-baseline justify-between gap-2">
+                    <span className="flex flex-wrap items-center gap-1.5 font-medium">
+                      {highlight(result.title, query)}
+                      {result.spaceName ? (
+                        <Badge
+                          variant="outline"
+                          className="text-[10px] font-normal"
+                        >
+                          {result.spaceName}
+                        </Badge>
+                      ) : null}
+                      {ancestors.length > 0 ? (
+                        <BreadcrumbList className="font-normal">
+                          {ancestors.map((ancestor, index) => (
+                            <BreadcrumbItem key={ancestor.id}>
+                              <BreadcrumbSeparator />
+                              <span
+                                className={
+                                  index === ancestors.length - 1
+                                    ? "max-w-[40ch] truncate"
+                                    : "max-w-[24ch] truncate"
+                                }
+                              >
+                                {ancestor.title}
+                              </span>
+                            </BreadcrumbItem>
+                          ))}
+                        </BreadcrumbList>
+                      ) : null}
+                    </span>
+                    <span className="text-[11px] text-muted-foreground">
+                      {formatRelative(result.updatedAt)}
+                    </span>
+                  </div>
+                  {result.snippet ? (
+                    <p className="mt-1 line-clamp-2 text-sm text-muted-foreground">
+                      {highlight(result.snippet, query)}
+                    </p>
+                  ) : null}
+                </Link>
+              </li>
+            )
+          })}
         </ul>
       )}
     </div>

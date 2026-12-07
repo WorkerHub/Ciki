@@ -65,7 +65,8 @@ describe("搜索结果的空间标注", () => {
           snippet: "支付服务的部署步骤",
           updatedAt: "2026-11-08T00:00:00.000Z",
           spaceId: 2,
-          spaceName: "支付团队"
+          spaceName: "支付团队",
+          ancestors: []
         },
         {
           pageId: 2,
@@ -73,7 +74,8 @@ describe("搜索结果的空间标注", () => {
           snippet: "站点级部署",
           updatedAt: "2026-11-08T00:00:00.000Z",
           spaceId: 1,
-          spaceName: "默认空间"
+          spaceName: "默认空间",
+          ancestors: []
         }
       ]
     })
@@ -99,7 +101,8 @@ describe("搜索结果的空间标注", () => {
           snippet: "支付服务的部署步骤",
           updatedAt: "2026-11-08T00:00:00.000Z",
           spaceId: 1,
-          spaceName: ""
+          spaceName: "",
+          ancestors: []
         }
       ]
     })
@@ -111,6 +114,156 @@ describe("搜索结果的空间标注", () => {
 
     const link = await screen.findByRole("link")
     expect(link.textContent).not.toContain("默认空间")
+  })
+})
+
+describe("搜索结果行的祖先面包屑与空片段", () => {
+  beforeEach(() => {
+    vi.mocked(searchApi.query).mockReset()
+    useSpacesStore.setState({
+      spaces: [paySpace],
+      currentId: null,
+      status: "ready"
+    })
+  })
+
+  it("有父页时在空间徽章之后渲染根到直接父页的面包屑，且为纯文本不增加链接", async () => {
+    vi.mocked(searchApi.query).mockResolvedValue({
+      query: "数据域",
+      results: [
+        {
+          pageId: 3,
+          title: "5.1 数据域",
+          snippet: "数据域的正文片段",
+          updatedAt: "2026-11-08T00:00:00.000Z",
+          spaceId: 2,
+          spaceName: "支付团队",
+          ancestors: [
+            { id: 10, title: "10. 大数据数仓与建模面试题" },
+            { id: 5, title: "5. 数据仓库主题域与数据域" }
+          ]
+        }
+      ]
+    })
+    render(
+      <MemoryRouter initialEntries={["/s/pay/search?q=数据域"]}>
+        <SearchPage />
+      </MemoryRouter>
+    )
+
+    const link = await screen.findByRole("link")
+    expect(link).toHaveTextContent("10. 大数据数仓与建模面试题")
+    expect(link).toHaveTextContent("5. 数据仓库主题域与数据域")
+    // 根在前、直接父页在后
+    expect(
+      link.textContent?.indexOf("10. 大数据数仓与建模面试题")
+    ).toBeLessThan(link.textContent?.indexOf("5. 数据仓库主题域与数据域") ?? -1)
+    // 面包屑是纯文本，不新增可点链接
+    expect(screen.getAllByRole("link")).toHaveLength(1)
+  })
+
+  it("顶层页（空祖先）不渲染面包屑", async () => {
+    vi.mocked(searchApi.query).mockResolvedValue({
+      query: "部署",
+      results: [
+        {
+          pageId: 1,
+          title: "部署手册",
+          snippet: "部署步骤",
+          updatedAt: "2026-11-08T00:00:00.000Z",
+          spaceId: 1,
+          spaceName: "默认空间",
+          ancestors: []
+        }
+      ]
+    })
+    render(
+      <MemoryRouter initialEntries={["/s/pay/search?q=部署"]}>
+        <SearchPage />
+      </MemoryRouter>
+    )
+
+    await screen.findByRole("link")
+    expect(document.querySelector("[data-slot='breadcrumb-list']")).toBeNull()
+  })
+
+  it("响应缺 ancestors 字段时降级为不渲染面包屑、页面不崩", async () => {
+    vi.mocked(searchApi.query).mockResolvedValue({
+      query: "部署",
+      results: [
+        {
+          pageId: 1,
+          title: "部署手册",
+          snippet: "部署步骤",
+          updatedAt: "2026-11-08T00:00:00.000Z",
+          spaceId: 1,
+          spaceName: "默认空间"
+        }
+      ]
+    })
+    render(
+      <MemoryRouter initialEntries={["/s/pay/search?q=部署"]}>
+        <SearchPage />
+      </MemoryRouter>
+    )
+
+    const link = await screen.findByRole("link")
+    expect(link).toHaveTextContent("部署手册")
+    expect(document.querySelector("[data-slot='breadcrumb-list']")).toBeNull()
+  })
+
+  it("空片段不渲染预览行", async () => {
+    vi.mocked(searchApi.query).mockResolvedValue({
+      query: "数据域",
+      results: [
+        {
+          pageId: 3,
+          title: "5.1 数据域",
+          snippet: "",
+          updatedAt: "2026-11-08T00:00:00.000Z",
+          spaceId: 2,
+          spaceName: "支付团队",
+          ancestors: [{ id: 5, title: "5. 数据仓库主题域与数据域" }]
+        }
+      ]
+    })
+    render(
+      <MemoryRouter initialEntries={["/s/pay/search?q=数据域"]}>
+        <SearchPage />
+      </MemoryRouter>
+    )
+
+    const link = await screen.findByRole("link")
+    expect(link.querySelector("p")).toBeNull()
+    // 标题仍照常渲染一行，预览行被整行移除
+    expect(link).toHaveTextContent("5.1 数据域")
+  })
+
+  it("非空片段照旧渲染预览行", async () => {
+    vi.mocked(searchApi.query).mockResolvedValue({
+      query: "数据域",
+      results: [
+        {
+          pageId: 3,
+          title: "5.1 数据域",
+          snippet: "谈谈你对主题域和数据域的理解",
+          updatedAt: "2026-11-08T00:00:00.000Z",
+          spaceId: 2,
+          spaceName: "支付团队",
+          ancestors: [{ id: 5, title: "5. 数据仓库主题域与数据域" }]
+        }
+      ]
+    })
+    render(
+      <MemoryRouter initialEntries={["/s/pay/search?q=数据域"]}>
+        <SearchPage />
+      </MemoryRouter>
+    )
+
+    const link = await screen.findByRole("link")
+    expect(link.querySelector("p")).toHaveTextContent(
+      "谈谈你对主题域和数据域的理解"
+    )
   })
 })
 
