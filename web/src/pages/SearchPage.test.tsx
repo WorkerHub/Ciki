@@ -155,9 +155,9 @@ describe("搜索结果行的祖先面包屑与空片段", () => {
     expect(link).toHaveTextContent("10. 大数据数仓与建模面试题")
     expect(link).toHaveTextContent("5. 数据仓库主题域与数据域")
     // 根在前、直接父页在后
-    expect(link.textContent?.indexOf("10. 大数据数仓与建模面试题")).toBeLessThan(
-      link.textContent?.indexOf("5. 数据仓库主题域与数据域") ?? -1
-    )
+    expect(
+      link.textContent?.indexOf("10. 大数据数仓与建模面试题")
+    ).toBeLessThan(link.textContent?.indexOf("5. 数据仓库主题域与数据域") ?? -1)
     // 面包屑是纯文本，不新增可点链接
     expect(screen.getAllByRole("link")).toHaveLength(1)
   })
