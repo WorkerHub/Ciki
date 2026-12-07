@@ -184,7 +184,32 @@ describe("搜索结果行的祖先面包屑与空片段", () => {
     )
 
     await screen.findByRole("link")
-    expect(document.querySelector("[data-slot='breadcrumb']")).toBeNull()
+    expect(document.querySelector("[data-slot='breadcrumb-list']")).toBeNull()
+  })
+
+  it("响应缺 ancestors 字段时降级为不渲染面包屑、页面不崩", async () => {
+    vi.mocked(searchApi.query).mockResolvedValue({
+      query: "部署",
+      results: [
+        {
+          pageId: 1,
+          title: "部署手册",
+          snippet: "部署步骤",
+          updatedAt: "2026-11-08T00:00:00.000Z",
+          spaceId: 1,
+          spaceName: "默认空间"
+        }
+      ]
+    })
+    render(
+      <MemoryRouter initialEntries={["/s/pay/search?q=部署"]}>
+        <SearchPage />
+      </MemoryRouter>
+    )
+
+    const link = await screen.findByRole("link")
+    expect(link).toHaveTextContent("部署手册")
+    expect(document.querySelector("[data-slot='breadcrumb-list']")).toBeNull()
   })
 
   it("空片段不渲染预览行", async () => {
