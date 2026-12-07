@@ -1285,12 +1285,15 @@ html[data-theme="sketch"].dark {
 }
 
 /*
- * 阅读态顶层有序列表的标记悬挂空间：两位数标记连默认间距宽过 1.5em 的缩进区，
- * 溢出的左缘被正文列 overflow-x: clip 裁掉（十位「1」的左上旗标丢失 → L 形）。
- * 只加宽阅读容器里的顶层列表；嵌套列表已由父级缩进兜住，不受裁切、不跟随加宽。
+ * 阅读态正文列的 overflow-x: clip 裁剪边界原本贴着正文左缘，列表 ::marker
+ * 向左悬挂的头部越出边界被裁（两位数起十位「1」左上旗标丢失 → L 形）。
+ * 给裁剪容器左侧让出 1em 缓冲，负外边距等量拉回：正文与标题列位置不动、
+ * ol 与 ul 缩进保持对齐（正文左边缘零漂移），标记悬挂进缓冲区内不再被裁。
+ * 已知限制：缓冲按三位数留量，四位数（1000+）标记仍会越界被裁。
  */
-[data-readview-container] .wiki-content > ol {
-  padding-left: 2.5em;
+[data-readview-container] {
+  margin-left: -1em;
+  padding-left: 1em;
 }
 
 .wiki-content li > p {
