@@ -10,6 +10,10 @@
  * 主键而不是索引；可见性、空间过滤与软删口径与 FTS 路径完全一致。
  */
 import { Hono } from "hono"
+import { listAncestors } from "../db/queries/pages"
+import { makeSnippet, toMatchQuery } from "../lib/fts"
+import { parseId } from "../lib/http"
+import { toPlainText } from "../lib/sanitize"
 import { getTablePrefix } from "../lib/table-prefix"
 import {
   pagesFtsTable,
@@ -17,9 +21,6 @@ import {
   spaceMembersTable,
   spacesTable
 } from "../lib/tables"
-import { parseId } from "../lib/http"
-import { makeSnippet, toMatchQuery } from "../lib/fts"
-import { toPlainText } from "../lib/sanitize"
 import type { HonoEnv } from "../types"
 
 export const searchRoutes = new Hono<HonoEnv>()
@@ -28,6 +29,7 @@ interface SearchHitRow {
   pageId: number
   title: string
   contentText: string
+  parentId: number | null
   updatedAt: string
   spaceId: number
   spaceName: string
@@ -44,12 +46,25 @@ function parsePageIdQuery(query: string): number | null {
   return Number.isSafeInteger(id) && id > 0 ? id : null
 }
 
-/** 结果行的对外形态：标题与空间名剥标签，片段是纯文本。 */
-function toSearchResult(row: SearchHitRow, query: string) {
+/** 结果行的对外形态：标题与空间名剥标签，片段是纯文本，祖先链只含祖先页。 */
+async function toSearchResult(
+  row: SearchHitRow,
+  query: string,
+  db: D1Database,
+  prefix: string
+) {
+  const ancestors =
+    row.parentId === null
+      ? []
+      : await listAncestors(db, prefix, row.pageId, row.spaceId)
   return {
     pageId: row.pageId,
     title: toPlainText(row.title),
-    snippet: makeSnippet(row.contentText || row.title, query),
+    snippet: makeSnippet(row.contentText, query),
+    ancestors: ancestors.map((ancestor) => ({
+      id: ancestor.id,
+      title: toPlainText(ancestor.title)
+    })),
     updatedAt: row.updatedAt,
     spaceId: row.spaceId,
     spaceName: toPlainText(row.spaceName)
@@ -81,12 +96,13 @@ searchRoutes.get("/", async (c) => {
 
   // 编号精确查：命中就置顶，未命中不影响任何非数字查询
   const exactId = parsePageIdQuery(query)
-  let exactResult: ReturnType<typeof toSearchResult> | null = null
+  let exactResult: Awaited<ReturnType<typeof toSearchResult>> | null = null
   if (exactId !== null) {
     const exactStmt = c.env.DB.prepare(
       `SELECT CAST(p.id AS INTEGER) AS pageId,
               p.title AS title,
               p.content_text AS contentText,
+              p.parent_id AS parentId,
               p.updated_at AS updatedAt,
               p.space_id AS spaceId,
               s.name AS spaceName
@@ -110,7 +126,8 @@ searchRoutes.get("/", async (c) => {
             ]
           )
           .first<SearchHitRow>()
-    if (exactRow) exactResult = toSearchResult(exactRow, query)
+    if (exactRow)
+      exactResult = await toSearchResult(exactRow, query, c.env.DB, prefix)
   }
 
   const match = toMatchQuery(query)
@@ -122,6 +139,7 @@ searchRoutes.get("/", async (c) => {
     `SELECT CAST(f.page_id AS INTEGER) AS pageId,
             p.title AS title,
             p.content_text AS contentText,
+            p.parent_id AS parentId,
             p.updated_at AS updatedAt,
             p.space_id AS spaceId,
             s.name AS spaceName
@@ -150,9 +168,11 @@ searchRoutes.get("/", async (c) => {
         )
         .all<SearchHitRow>()
 
-  const merged = hits.results
-    .map((row) => toSearchResult(row, query))
-    .filter((result) => result.pageId !== exactResult?.pageId)
+  const merged = (
+    await Promise.all(
+      hits.results.map((row) => toSearchResult(row, query, c.env.DB, prefix))
+    )
+  ).filter((result) => result.pageId !== exactResult?.pageId)
   const results = (exactResult ? [exactResult, ...merged] : merged).slice(
     0,
     limit
