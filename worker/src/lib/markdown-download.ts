@@ -268,10 +268,15 @@ export function embedNames(contentJson: string): Map<string, string> {
   return names
 }
 
-/** embed 文件名：丢控制字符 → 非法字符换 `-` → 去首尾；清空则兜底 `embed.html`；补齐扩展名。 */
-function cleanEmbedFilename(name: string): string {
+/**
+ * embed 文件名：丢控制字符 → 非法字符换 `-` → 空白折叠为 `-` → 连续 `-` 折成一个 →
+ * 去首尾；清空则兜底 `embed.html`；补齐扩展名。空白口径与空间导出 `cleanFilename`
+ * 对齐（PR #327）：正文中间的单个与连续空白都折成 `-`，否则本地阅读器会在空格处
+ * 把包内链接截断。
+ */
+export function cleanEmbedFilename(name: string): string {
   let cleaned = tidyFilename(
-    stripControlChars(name).replace(ILLEGAL_FILENAME, "-")
+    stripControlChars(name).replace(ILLEGAL_FILENAME, "-").replace(/\s+/g, "-")
   )
   if (!cleaned) return "embed.html"
   if (!/\.html?$/i.test(cleaned)) {

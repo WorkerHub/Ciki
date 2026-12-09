@@ -11,8 +11,10 @@ import { strFromU8, unzipSync } from "fflate"
 import { describe, expect, it } from "vitest"
 import {
   asciiFilenameFallback,
+  cleanEmbedFilename,
   cleanPageFilename,
   contentDisposition,
+  embedEntryNames,
   imageEntryNames,
   markdownDocument,
   rewriteSiteImageLinks,
@@ -782,5 +784,80 @@ describe("htmlEmbed 内容块导出组装（规格 §8）", () => {
     expect(md).toContain(
       `[HTML 动画：missing.html](https://ciki.oneboy.app/api/files/${embedKeyMissing})`
     )
+  })
+})
+
+describe("embed 文件名空白折叠（与空间导出 #327 同口径）", () => {
+  it("cleanEmbedFilename：单个/连续/首尾空白折叠为 `-`，其余规则不变", () => {
+    expect(cleanEmbedFilename("a b.html")).toBe("a-b.html")
+    expect(cleanEmbedFilename("a   b.html")).toBe("a-b.html")
+    expect(cleanEmbedFilename("  a b.html  ")).toBe("a-b.html")
+    expect(cleanEmbedFilename("a\u00a0b.html")).toBe("a-b.html")
+    expect(cleanEmbedFilename("chart:demo.html")).toBe("chart-demo.html")
+    expect(cleanEmbedFilename("no-extension")).toBe("no-extension.html")
+    expect(cleanEmbedFilename("   ")).toBe("embed.html")
+  })
+
+  it("embedEntryNames：清洗后撞名按 -2/-3 加序号，互不覆盖", () => {
+    const keyA = "embeds/aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee.html"
+    const keyB = "embeds/bbbbbbbb-cccc-4ddd-8eee-ffffffffffff.html"
+    const keyC = "embeds/cccccccc-dddd-4eee-8fff-aaaaaaaaaaaa.html"
+    const entries = embedEntryNames(
+      [keyA, keyB, keyC],
+      new Map([
+        [keyA, "spin demo.html"],
+        [keyB, "spin-demo.html"],
+        [keyC, "spin  demo.html"]
+      ])
+    )
+    expect(entries.get(keyA)).toBe("spin-demo.html")
+    expect(entries.get(keyB)).toBe("spin-demo-2.html")
+    expect(entries.get(keyC)).toBe("spin-demo-3.html")
+  })
+})
+
+describe("embed 文件名空白折叠端到端（规格 §8 补丁）", () => {
+  it("空格名与无空格名清洗后同名的两个 embed 各归各位、链接各自可点", async () => {
+    const { env, r2 } = await initializedContext()
+    const admin = await adminSession(env)
+
+    const keySpace = "embeds/dddddddd-eeee-4fff-8aaa-bbbbbbbbbbbb.html"
+    const keyDash = "embeds/eeeeeeee-ffff-4aaa-8bbb-cccccccccccc.html"
+
+    const bytesSpace = new TextEncoder().encode("<h1>space</h1>")
+    const bytesDash = new TextEncoder().encode("<h1>dash</h1>")
+    await r2.put(keySpace, bytesSpace)
+    await r2.put(keyDash, bytesDash)
+
+    const page = await createPage(
+      env,
+      admin,
+      "空格 embed 页面",
+      docWith([
+        textBlock("两个 embed："),
+        embedBlock(keySpace, "bounce ball.html"),
+        embedBlock(keyDash, "bounce-ball.html")
+      ])
+    )
+
+    const res = await download(env, page.id, admin)
+    expect(res.status).toBe(200)
+    const { entries, names } = await unzip(res)
+    expect(names).toContain("空格 embed 页面.md")
+    expect(names).toContain("embeds/bounce-ball.html")
+    expect(names).toContain("embeds/bounce-ball-2.html")
+    expect(names).not.toContain("embeds/bounce ball.html")
+
+    expect(entries["embeds/bounce-ball.html"]).toEqual(bytesSpace)
+    expect(entries["embeds/bounce-ball-2.html"]).toEqual(bytesDash)
+
+    const md = strFromU8(entries["空格 embed 页面.md"])
+    expect(md).toContain(
+      "[HTML 动画：bounce ball.html](embeds/bounce-ball.html)"
+    )
+    expect(md).toContain(
+      "[HTML 动画：bounce-ball.html](embeds/bounce-ball-2.html)"
+    )
+    expect(md).not.toContain("(embeds/bounce ball.html)")
   })
 })
