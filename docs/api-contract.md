@@ -1763,7 +1763,7 @@ embeds/<filename>   # 每个被引用的 htmlEmbed 动画正文一份；名字�
 ```
 
 - `images/` 下的文件名取 key 的 basename（`pages/<uuid>.png` → `<uuid>.png`）；真撞名（如 `pages/<uuid>.png` 与 `imports/<uuid>.png`）按 key 全路径下划线化兜底。
-- `embeds/` 下的文件名取自节点的 `attrs.name`（原始文件名），清洗控制字符与非法字符；同名冲突按序号递增（`<stem>-2.html`，`<stem>-3.html`），绝不覆盖；缺 name 时退回 key 的 basename。
+- `embeds/` 下的文件名取自节点的 `attrs.name`（原始文件名），清洗控制字符与非法字符、空白折叠为 `-`；同名冲突按序号递增（`<stem>-2.html`，`<stem>-3.html`），绝不覆盖；缺 name 时退回 key 的 basename。
 - 包内条目按 Unix 语义写：中央目录的 `version made by` = 3（Unix）、外部属性含 `0644` 权限位，非 ASCII 条目名带 UTF-8 标志位（bit 11）。因此 macOS 的系统 `/usr/bin/unzip`、Finder 与其它标准实现都能正确解出中文标题的 `.md`（不置 Unix 语义时 Info-ZIP 会按 DOS 代码页解码中文名而失败）。
 - 包内 MD 改写站内图链接为 `images/<basename>`，改写 embed 链接为 `[HTML 动画：<name>](embeds/<filename>)`：alt 原样、站外图地址原样，其余内容与 `.md` 产物逐字一致。MD 导入不还原 embed 块（相对链接当普通链接，超出范围）。
 - 引用的图或 embed 在 R2 已不存在（如已被孤儿清理）：该资产不入包，链接保留原绝对地址，不因个别缺失让整包失败。分流只看引用，所以全部缺失时仍是 zip（包内只有 MD）。
