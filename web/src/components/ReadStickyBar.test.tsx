@@ -77,6 +77,7 @@ describe("ReadStickyBar 读态上滑冻结菜单栏", () => {
           title="短文标题"
           pageId={1}
           canWrite
+          onRefresh={() => {}}
           contentRoot={content}
         />
       </MemoryRouter>
@@ -98,6 +99,7 @@ describe("ReadStickyBar 读态上滑冻结菜单栏", () => {
           title="超长技术文档标题用于测试截断表现"
           pageId={7}
           canWrite
+          onRefresh={() => {}}
           contentRoot={content}
         />
       </MemoryRouter>
@@ -123,6 +125,7 @@ describe("ReadStickyBar 读态上滑冻结菜单栏", () => {
     expect(
       within(region).getByRole("button", { name: "刷新" })
     ).toBeInTheDocument()
+    expect(within(region).getAllByRole("button")).toHaveLength(1)
 
     // 再次向下滚动：收起
     await scrollTo(scroller, 810)
@@ -166,6 +169,7 @@ describe("ReadStickyBar 读态上滑冻结菜单栏", () => {
           pageId={12}
           canWrite
           onEditClick={onEditClick}
+          onRefresh={() => {}}
           contentRoot={content}
           headerElement={header}
         />

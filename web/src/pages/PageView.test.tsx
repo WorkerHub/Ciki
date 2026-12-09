@@ -1751,6 +1751,7 @@ describe("读态上滑冻结菜单栏集成", () => {
     expect(stickyEdit).toHaveAttribute("href", "/p/1/edit")
     // 冻结栏里只有刷新一个按钮，且位于「编辑」左侧
     const stickyRefresh = within(region).getByRole("button", { name: "刷新" })
+    expect(within(region).getAllByRole("button")).toHaveLength(1)
     expect(
       stickyRefresh.compareDocumentPosition(stickyEdit) &
         Node.DOCUMENT_POSITION_FOLLOWING

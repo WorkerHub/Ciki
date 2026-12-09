@@ -22,7 +22,7 @@ export interface ReadStickyBarProps {
   pageId: number
   canWrite: boolean
   onEditClick?: (inset: number) => void
-  onRefresh?: () => void
+  onRefresh: () => void
   refreshing?: boolean
   contentRoot?: HTMLElement | null
   headerElement?: HTMLElement | null
