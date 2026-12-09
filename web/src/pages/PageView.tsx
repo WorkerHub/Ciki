@@ -411,6 +411,8 @@ export function PageView() {
         pageId={page.id}
         canWrite={canWrite}
         onEditClick={handleEditClick}
+        onRefresh={() => void refresh()}
+        refreshing={refreshing}
         contentRoot={contentRoot}
         headerElement={headerEl}
       />

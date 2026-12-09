@@ -1,11 +1,18 @@
-import { Pencil } from "lucide-react"
+import { Pencil, RefreshCw } from "lucide-react"
 import { AnimatePresence, motion, useReducedMotion } from "motion/react"
 import { useEffect, useRef, useState } from "react"
 import { useTranslation } from "react-i18next"
 import { Link } from "react-router"
 import { Button } from "@/components/ui/button"
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipProvider,
+  TooltipTrigger
+} from "@/components/ui/tooltip"
 import { pageEditPath } from "@/lib/routes"
 import { findScrollParent } from "@/lib/scroll-anchor"
+import { cn } from "@/lib/utils"
 
 const SCROLL_DIRECTION_THRESHOLD = 6
 const FALLBACK_SHOW_SCROLL_TOP = 120
@@ -15,6 +22,8 @@ export interface ReadStickyBarProps {
   pageId: number
   canWrite: boolean
   onEditClick?: (inset: number) => void
+  onRefresh?: () => void
+  refreshing?: boolean
   contentRoot?: HTMLElement | null
   headerElement?: HTMLElement | null
   scrollContainer?: HTMLElement | null
@@ -46,6 +55,8 @@ export function ReadStickyBar({
   pageId,
   canWrite,
   onEditClick,
+  onRefresh,
+  refreshing,
   contentRoot,
   headerElement,
   scrollContainer
@@ -203,19 +214,45 @@ export function ReadStickyBar({
                 >
                   {title}
                 </span>
-                {canWrite ? (
-                  <Button asChild size="sm" className="shrink-0">
-                    <Link
-                      to={pageEditPath(pageId)}
-                      onClick={() =>
-                        onEditClick?.(barRef.current?.offsetHeight ?? 0)
-                      }
-                    >
-                      <Pencil aria-hidden="true" />
-                      {t("page.view.edit")}
-                    </Link>
-                  </Button>
-                ) : null}
+                <div className="flex shrink-0 items-center gap-1.5">
+                  <TooltipProvider>
+                    <Tooltip>
+                      <TooltipTrigger asChild>
+                        <Button
+                          type="button"
+                          size="icon-sm"
+                          variant="outline"
+                          aria-label={t("page.view.refresh")}
+                          aria-busy={refreshing}
+                          disabled={refreshing}
+                          onClick={onRefresh}
+                        >
+                          <RefreshCw
+                            aria-hidden="true"
+                            className={cn(
+                              "size-3.5",
+                              refreshing && "animate-spin"
+                            )}
+                          />
+                        </Button>
+                      </TooltipTrigger>
+                      <TooltipContent>{t("page.view.refresh")}</TooltipContent>
+                    </Tooltip>
+                  </TooltipProvider>
+                  {canWrite ? (
+                    <Button asChild size="sm">
+                      <Link
+                        to={pageEditPath(pageId)}
+                        onClick={() =>
+                          onEditClick?.(barRef.current?.offsetHeight ?? 0)
+                        }
+                      >
+                        <Pencil aria-hidden="true" />
+                        {t("page.view.edit")}
+                      </Link>
+                    </Button>
+                  ) : null}
+                </div>
               </section>
             </motion.div>
           )}

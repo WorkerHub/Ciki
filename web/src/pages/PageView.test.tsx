@@ -648,6 +648,63 @@ describe("文章页原地刷新", () => {
     expect(pagesApi.get).toHaveBeenCalledTimes(2)
   })
 
+  it("冻结栏刷新按钮与顶部刷新走同一路径：重拉详情与页面树", async () => {
+    const user = userEvent.setup()
+    renderViewInScroller()
+    await screen.findByText("支付服务部署手册")
+
+    const scroller = screen.getByTestId("scroller")
+    Object.defineProperty(scroller, "clientHeight", {
+      value: 600,
+      configurable: true,
+      writable: true
+    })
+    Object.defineProperty(scroller, "scrollHeight", {
+      value: 2400,
+      configurable: true,
+      writable: true
+    })
+    let top = 0
+    Object.defineProperty(scroller, "scrollTop", {
+      get: () => top,
+      set: (value: number) => {
+        top = value
+      },
+      configurable: true
+    })
+
+    const scrollTo = async (next: number) => {
+      scroller.scrollTop = next
+      await act(async () => {
+        scroller.dispatchEvent(new Event("scroll"))
+        await new Promise<void>((resolve) =>
+          window.requestAnimationFrame(() => resolve())
+        )
+      })
+    }
+
+    // 向下滚到中部再上滑：冻结栏浮出
+    await scrollTo(500)
+    await scrollTo(460)
+    const region = await screen.findByRole("region", { name: "页内快捷栏" })
+
+    vi.mocked(pagesApi.get).mockResolvedValue({
+      ...page,
+      title: "支付服务部署手册（新版）",
+      contentHtml: "<p>新的正文</p>",
+      contentText: "新的正文"
+    })
+
+    await user.click(within(region).getByRole("button", { name: "刷新" }))
+
+    expect(
+      await screen.findByRole("heading", { name: "支付服务部署手册（新版）" })
+    ).toBeInTheDocument()
+    expect(await screen.findByText("新的正文")).toBeInTheDocument()
+    expect(pagesApi.get).toHaveBeenCalledTimes(2)
+    expect(pagesApi.tree).toHaveBeenCalledTimes(1)
+  })
+
   it("刷新失败时正文保留旧数据，并沿用现有错误提示样式", async () => {
     const user = userEvent.setup()
     renderView()
@@ -1679,7 +1736,7 @@ describe("读态上滑冻结菜单栏集成", () => {
     })
     expect(screen.queryByRole("region", { name: "页内快捷栏" })).toBeNull()
 
-    // 在中部向上滚动：冻结栏出现，只含标题 + 「编辑」
+    // 在中部向上滚动：冻结栏出现，含标题 + 刷新 + 「编辑」
     await act(async () => {
       scroller.scrollTop = 250
       scroller.dispatchEvent(new Event("scroll"))
@@ -1692,8 +1749,12 @@ describe("读态上滑冻结菜单栏集成", () => {
     expect(within(region).getByText("支付服务部署手册")).toHaveClass("truncate")
     const stickyEdit = within(region).getByRole("link", { name: "编辑" })
     expect(stickyEdit).toHaveAttribute("href", "/p/1/edit")
-    // 冻结栏里不堆其他操作按钮
-    expect(within(region).queryByRole("button")).toBeNull()
+    // 冻结栏里只有刷新一个按钮，且位于「编辑」左侧
+    const stickyRefresh = within(region).getByRole("button", { name: "刷新" })
+    expect(
+      stickyRefresh.compareDocumentPosition(stickyEdit) &
+        Node.DOCUMENT_POSITION_FOLLOWING
+    ).toBeTruthy()
 
     // 点冻结栏「编辑」：同样记录 scrollAnchor（块 2，ratio ≈ 0.74）
     clearEditHandoff()

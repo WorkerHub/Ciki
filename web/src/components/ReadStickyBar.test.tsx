@@ -119,6 +119,10 @@ describe("ReadStickyBar 读态上滑冻结菜单栏", () => {
     expect(titleNode).toHaveClass("truncate")
     const editLink = within(region).getByRole("link", { name: "编辑" })
     expect(editLink).toHaveAttribute("href", "/p/7/edit")
+    // 刷新按钮随栏一起出现
+    expect(
+      within(region).getByRole("button", { name: "刷新" })
+    ).toBeInTheDocument()
 
     // 再次向下滚动：收起
     await scrollTo(scroller, 810)
@@ -186,7 +190,68 @@ describe("ReadStickyBar 读态上滑冻结菜单栏", () => {
     expect(onEditClick).toHaveBeenCalledTimes(1)
   })
 
-  it("只读成员不展示「编辑」按钮，仅展示截断标题", async () => {
+  it("刷新按钮在「编辑」左侧，点击走 onRefresh，进行中禁用防重复", async () => {
+    scroller = createScroller({ clientHeight: 600, scrollHeight: 2400 })
+    content = document.createElement("div")
+    scroller.appendChild(content)
+    document.body.appendChild(scroller)
+
+    const onRefresh = vi.fn()
+    const { rerender } = render(
+      <MemoryRouter>
+        <ReadStickyBar
+          title="长文档"
+          pageId={9}
+          canWrite
+          onRefresh={onRefresh}
+          contentRoot={content}
+        />
+      </MemoryRouter>
+    )
+
+    await scrollTo(scroller, 500)
+    await scrollTo(scroller, 460)
+
+    const region = await screen.findByRole("region", { name: "页内快捷栏" })
+    const refreshButton = within(region).getByRole("button", { name: "刷新" })
+    const editLink = within(region).getByRole("link", { name: "编辑" })
+    const titleNode = within(region).getByText("长文档")
+
+    // 从左到右：标题 → 刷新 → 编辑
+    expect(
+      titleNode.compareDocumentPosition(refreshButton) &
+        Node.DOCUMENT_POSITION_FOLLOWING
+    ).toBeTruthy()
+    expect(
+      refreshButton.compareDocumentPosition(editLink) &
+        Node.DOCUMENT_POSITION_FOLLOWING
+    ).toBeTruthy()
+
+    await userEvent.click(refreshButton)
+    expect(onRefresh).toHaveBeenCalledTimes(1)
+
+    rerender(
+      <MemoryRouter>
+        <ReadStickyBar
+          title="长文档"
+          pageId={9}
+          canWrite
+          onRefresh={onRefresh}
+          refreshing
+          contentRoot={content}
+        />
+      </MemoryRouter>
+    )
+
+    const busyButton = within(
+      screen.getByRole("region", { name: "页内快捷栏" })
+    ).getByRole("button", { name: "刷新" })
+    expect(busyButton).toBeDisabled()
+    expect(busyButton).toHaveAttribute("aria-busy", "true")
+    expect(busyButton.querySelector("svg")).toHaveClass("animate-spin")
+  })
+
+  it("只读成员不展示「编辑」按钮，但仍可刷新", async () => {
     scroller = createScroller({ clientHeight: 600, scrollHeight: 2400 })
     content = document.createElement("div")
     scroller.appendChild(content)
@@ -198,6 +263,7 @@ describe("ReadStickyBar 读态上滑冻结菜单栏", () => {
           title="只读页面标题"
           pageId={3}
           canWrite={false}
+          onRefresh={() => {}}
           contentRoot={content}
         />
       </MemoryRouter>
@@ -209,5 +275,8 @@ describe("ReadStickyBar 读态上滑冻结菜单栏", () => {
     const region = await screen.findByRole("region", { name: "页内快捷栏" })
     expect(within(region).getByText("只读页面标题")).toBeInTheDocument()
     expect(within(region).queryByRole("link", { name: "编辑" })).toBeNull()
+    expect(
+      within(region).getByRole("button", { name: "刷新" })
+    ).toBeInTheDocument()
   })
 })
