@@ -16,11 +16,9 @@
  * 其它端点（如 GET /api/pages/:id/comments 列表）不走此中间件，保持严格的真人会话拦截。
  */
 import type { Context, Next } from "hono"
-import { findApiToken, touchApiToken } from "../core/api-token"
-import { getTablePrefix } from "../lib/table-prefix"
 import type { HonoEnv } from "../types"
 import { authMiddleware } from "./auth"
-import { readBearerToken } from "./import-token"
+import { writeTokenMiddleware } from "./write-token"
 
 const COMMENT_POST_COLLECTION_RE = /^\/api\/pages\/[^/]+\/comments$/
 const COMMENT_POST_PREVIEW_RE = /^\/api\/pages\/[^/]+\/comments\/preview$/
@@ -40,28 +38,12 @@ export function isCommentWriteRoute(method: string, path: string): boolean {
   return false
 }
 
-function unauthorized(c: Context<HonoEnv>) {
-  c.header("Cache-Control", "no-store")
-  return c.json({ error: "Unauthorized" }, 401)
-}
-
 export async function commentAuthMiddleware(c: Context<HonoEnv>, next: Next) {
   const authHeader = c.req.header("authorization")
   if (typeof authHeader === "string") {
-    const token = readBearerToken(c)
-    if (!token) return unauthorized(c)
-
-    const prefix = getTablePrefix(c.env)
-    const identity = await findApiToken(c.env.DB, prefix, token, {
-      kind: "write"
-    })
-    if (!identity) return unauthorized(c)
-
-    await touchApiToken(c.env.DB, prefix, identity.tokenId)
-    c.set("userId", identity.userId)
-    c.set("role", identity.role)
-    await next()
-    return
+    // 复用 writeTokenMiddleware，保证与 /api/write/* 完全同口径：
+    // write_auth_fail/write 限流、kind=write 校验、tokenScope 写入上下文。
+    return writeTokenMiddleware(c, next)
   }
 
   return authMiddleware(c, next)

@@ -141,14 +141,15 @@ describe("ExcalidrawModal 全屏画布编辑器", () => {
     )
 
     expect(global.fetch).toHaveBeenCalledWith(
-      "/api/files/pages/12345678-1234-1234-1234-1234567890ab.json"
+      "/api/files/pages/12345678-1234-1234-1234-1234567890ab.json",
+      { credentials: "include" }
     )
 
     const count = await screen.findByTestId("initial-elements-count")
     expect(count).toHaveTextContent("1")
   })
 
-  it("4. 若 sceneKey 加载失败，兜底以空白画布展现并提示错误，不阻断编辑器使用", async () => {
+  it("4. 若 sceneKey 加载失败，兜底以空白画布展现并提示错误，同时禁用保存按钮防止误覆盖原图", async () => {
     global.fetch = vi.fn(async () => ({
       ok: false,
       status: 404,
@@ -165,6 +166,7 @@ describe("ExcalidrawModal 全屏画布编辑器", () => {
 
     const count = await screen.findByTestId("initial-elements-count")
     expect(count).toHaveTextContent("0")
+    expect(screen.getByRole("button", { name: "保存" })).toBeDisabled()
   })
 
   it("5. 点击保存后提取文字、序列化 JSON、导出 2x 预览 PNG 并并行上传，回调 onSave", async () => {
@@ -218,5 +220,38 @@ describe("ExcalidrawModal 全屏画布编辑器", () => {
     const trigger = screen.getByTestId("mock-default-sidebar-trigger")
     expect(trigger).toBeInTheDocument()
     expect(trigger).toHaveStyle({ display: "none" })
+  })
+
+  it("7. 编辑过程中切换系统明暗主题不重载 sceneKey，保留未保存画布", async () => {
+    const fetchMock = vi.fn(async () => ({
+      ok: true,
+      json: async () => ({
+        elements: [{ id: "e1", type: "rectangle" }],
+        appState: {},
+        files: { f1: { id: "f1" } }
+      })
+    }))
+    global.fetch = fetchMock as unknown as typeof fetch
+
+    const { rerender } = render(
+      <ExcalidrawModal
+        sceneKey="pages/keep-edits.json"
+        onClose={vi.fn()}
+        onSave={vi.fn()}
+      />
+    )
+    await screen.findByTestId("mock-excalidraw")
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+
+    const { useThemeStore } = await import("@/stores/theme")
+    useThemeStore.setState({ resolved: "dark" })
+    rerender(
+      <ExcalidrawModal
+        sceneKey="pages/keep-edits.json"
+        onClose={vi.fn()}
+        onSave={vi.fn()}
+      />
+    )
+    expect(fetchMock).toHaveBeenCalledTimes(1)
   })
 })

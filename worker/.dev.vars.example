@@ -18,9 +18,11 @@ SETUP_SECRET=SETUP_SECRET_PLACEHOLDER
 # TABLE_PREFIX=ciki
 #
 # WAKER_SIGNING_KEY（可选，密钥）：月度 R2 孤儿清理的触发开关（规格 §3），三态。
-# 配了真 key → 本地也按 waker 回调驱动（POST /_waker/execute 验签后执行），
+# 仓库默认 worker/wrangler.toml 中 crons = []（默认仅走 waker 回调，不注册内置 Cron）：
+# 配了真 key → 按 waker 回调驱动（POST /_waker/execute 验签后执行），
 #        内置 Cron 的 scheduled 检测到 key 存在会自行跳过；
-# 不配     → 走 Worker 内置 Cron Trigger（`wrangler dev --test-scheduled` 可手动触发）；
+# 不配     → 默认不自动触发（若在 wrangler.toml 手动配置了 crons，则走内置 Cron；
+#        本地仍可用 `wrangler dev --test-scheduled` 手动测试 scheduled）；
 # 写 false → 显式关闭自动清理，两个入口都不跑，管理员手动清理仍可用。
 # 空值或 *_PLACEHOLDER 一律算未配置；保留值只认小写 false。线上同名项由 GitHub Secrets 注入。
 # WAKER_SIGNING_KEY=

@@ -120,13 +120,43 @@ interface TreeRow {
 }
 
 /**
+ * 解析可选的 `?space_id=` 查询参数：
+ * - 未传或空串 → null（不按单空间收窄，仍受成员与令牌范围过滤）；
+ * - 正整数 → 解析后的空间 id；
+ * - 其余非法值 → 400。
+ */
+function parseOptionalSpaceId(
+  c: Context<HonoEnv>
+): { ok: true; value: number | null } | { ok: false; response: Response } {
+  const raw = c.req.query("space_id")
+  if (raw === undefined || raw.trim() === "") {
+    return { ok: true, value: null }
+  }
+  const spaceId = parseId(raw.trim())
+  if (spaceId === null) {
+    return {
+      ok: false,
+      response: c.json({ error: "space_id must be a positive integer" }, 400)
+    }
+  }
+  return { ok: true, value: spaceId }
+}
+
+/**
  * 全部未删页面的扁平表（不分页、不建树）：`parent_id` 给调用方自己拼层级。
+ * 支持可选 `?space_id=<id>` 过滤单空间（与成员权及令牌范围求交）。
  *
  * 排序按「空间 → 同级顺序 → 创建时间」，与站内页面树一致，连接器拿到的顺序稳定。
  */
 readRoutes.get("/tree", async (c) => {
+  const spaceParam = parseOptionalSpaceId(c)
+  if (!spaceParam.ok) return spaceParam.response
+
   const prefix = getTablePrefix(c.env)
   const filters = spaceFilters(c, prefix)
+  if (spaceParam.value !== null) {
+    filters.push({ sql: "AND p.space_id = ?", binds: [spaceParam.value] })
+  }
   const where = filters.map((filter) => filter.sql).join("\n        ")
   const binds = filterBinds(filters)
   const stmt = c.env.DB.prepare(
@@ -164,9 +194,13 @@ interface SearchHitRow {
 
 /**
  * 全文搜索：复用 FTS5 索引、同一支查询构造与 bm25 排序（`routes/search.ts` 的口径），
- * 上限固定 20 条。命中片段是纯文本（不含 HTML），由调用方自行高亮。
+ * 上限固定 20 条。支持可选 `?space_id=<id>` 过滤单空间（与成员权及令牌范围求交）。
+ * 命中片段是纯文本（不含 HTML），由调用方自行高亮。
  */
 readRoutes.get("/search", async (c) => {
+  const spaceParam = parseOptionalSpaceId(c)
+  if (!spaceParam.ok) return spaceParam.response
+
   const query = (c.req.query("q") ?? "").trim()
   const match = toMatchQuery(query)
   if (!match) return c.json([])
@@ -174,6 +208,9 @@ readRoutes.get("/search", async (c) => {
   const prefix = getTablePrefix(c.env)
   const fts = pagesFtsTable(prefix)
   const filters = spaceFilters(c, prefix)
+  if (spaceParam.value !== null) {
+    filters.push({ sql: "AND p.space_id = ?", binds: [spaceParam.value] })
+  }
   const where = filters.map((filter) => filter.sql).join("\n        ")
   const stmt = c.env.DB.prepare(
     `SELECT CAST(f.page_id AS INTEGER) AS id,

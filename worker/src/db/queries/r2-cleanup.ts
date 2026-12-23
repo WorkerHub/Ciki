@@ -62,9 +62,12 @@ export const MAX_IMAGE_SCAN_OBJECTS = MAX_UNCACHED_IMAGE_SCAN_OBJECTS
 /** 批量查询扫描缓存的哈希批大小（每批 ≤100 个哈希，避免 D1 绑定参数上限）。 */
 export const CONTENT_SCAN_CACHE_BATCH_SIZE = 100
 
-/** 正文里含 `/api/files/` 的过滤条件（`instr` 不做 LIKE 通配符转义）。 */
+/** 正文里含站内文件/画布/嵌入引用的过滤条件（`instr` 不做 LIKE 通配符转义）。 */
 const HAS_FILE_REF = `(instr(content_html, '/api/files/') > 0
-   OR instr(content_md, '/api/files/') > 0)`
+   OR instr(content_md, '/api/files/') > 0
+   OR instr(content_html, 'data-scene-key="') > 0
+   OR instr(content_html, 'data-preview-key="') > 0
+   OR instr(content_html, 'data-key="') > 0)`
 
 /** 全部用户的头像 key（空串 = 无头像，不入集）。 */
 export async function listAvatarKeys(

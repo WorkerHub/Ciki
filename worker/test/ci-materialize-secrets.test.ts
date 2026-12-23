@@ -327,4 +327,22 @@ describe("materialize-secrets：可选的 WAKER_SIGNING_KEY", () => {
     expect(secrets.WAKER_SIGNING_KEY).toBe("false")
     expect(res.stdout).toContain("WAKER_SIGNING_KEY: 已关闭")
   })
+
+  it("配置 D1_READ_API_TOKEN 时，运行时 secrets.json 优先写入只读令牌而不泄露部署令牌", () => {
+    const res = runScript(makeSandbox(), {
+      ...VALID_ENV,
+      D1_READ_API_TOKEN: "readonly-d1-token-xyz"
+    })
+
+    expect(res.status).toBe(0)
+    const secrets = JSON.parse(readFileSync(res.secretsPath, "utf8")) as Record<
+      string,
+      string
+    >
+    expect(secrets.CLOUDFLARE_API_TOKEN).toBe("readonly-d1-token-xyz")
+    expect(res.stdout + res.stderr).not.toContain("readonly-d1-token-xyz")
+    expect(res.stdout + res.stderr).not.toContain(
+      VALID_ENV.CLOUDFLARE_API_TOKEN
+    )
+  })
 })

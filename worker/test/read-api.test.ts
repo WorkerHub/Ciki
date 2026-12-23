@@ -829,7 +829,7 @@ describe("只读接口：GET /api/read/files/:key", () => {
     expect(unapprovedRes.headers.get("cache-control")).toContain("no-store")
   })
 
-  it("会话端点 GET /api/files/:key 回归正常：保持无归属校验且需会话", async () => {
+  it("会话端点 GET /api/files/:key：按空间归属/上传者校验，未引用私密文件对他人 404，匿名 401", async () => {
     const { env } = await initializedContext()
     const admin = await adminSession(env)
     const user = await userSession(env, admin, "user2@example.com")
@@ -843,17 +843,17 @@ describe("只读接口：GET /api/read/files/:key", () => {
     )
     const { key } = (await uploadRes.json()) as { key: string }
 
-    // Admin 会话可读
+    // Admin（上传者兼站点管理员）会话可读
     const adminSessionRead = await request(env, `/api/files/${key}`, {
       headers: { cookie: admin }
     })
     expect(adminSessionRead.status).toBe(200)
 
-    // User 会话也可读（会话端点供页面展示，不设归属拦截）
+    // 普通用户未加入引用该文件的空间时不可读（404 不泄露存在性）
     const userSessionRead = await request(env, `/api/files/${key}`, {
       headers: { cookie: user }
     })
-    expect(userSessionRead.status).toBe(200)
+    expect(userSessionRead.status).toBe(404)
 
     // 匿名请求会话端点回 401
     const anon = await request(env, `/api/files/${key}`)
@@ -1252,5 +1252,69 @@ describe("只读接口：GET /api/read/files/:key", () => {
     )
     expect(otherRes.status).toBe(404)
     expect(await otherRes.json()).toEqual({ error: "File not found" })
+  })
+
+  it("GET /api/read/tree 与 /api/read/search 支持 ?space_id= 单空间过滤且非法参数回 400", async () => {
+    const { env } = await initializedContext()
+    const admin = await adminSession(env)
+    const token = await createApiToken(env, admin, "read")
+
+    const spaceARes = await jsonRequest(
+      env,
+      "POST",
+      "/api/spaces",
+      { name: "过滤空间A" },
+      admin
+    )
+    expect(spaceARes.status).toBe(201)
+    const spaceA = ((await spaceARes.json()) as { id: number }).id
+
+    const spaceBRes = await jsonRequest(
+      env,
+      "POST",
+      "/api/spaces",
+      { name: "过滤空间B" },
+      admin
+    )
+    expect(spaceBRes.status).toBe(201)
+    const spaceB = ((await spaceBRes.json()) as { id: number }).id
+
+    const pageA = await createPage(env, admin, {
+      title: "过滤关键词页面A",
+      spaceId: String(spaceA),
+      text: "专属搜索词Alpha"
+    })
+    const pageB = await createPage(env, admin, {
+      title: "过滤关键词页面B",
+      spaceId: String(spaceB),
+      text: "专属搜索词Alpha"
+    })
+
+    const treeA = (await (
+      await readGet(env, token.token, `/api/read/tree?space_id=${spaceA}`)
+    ).json()) as Array<{ id: number; space_id: number }>
+    expect(treeA.map((r) => r.id)).toEqual([Number(pageA.id)])
+
+    const searchB = (await (
+      await readGet(
+        env,
+        token.token,
+        `/api/read/search?q=专属搜索词Alpha&space_id=${spaceB}`
+      )
+    ).json()) as Array<{ id: number }>
+    expect(searchB.map((r) => r.id)).toEqual([Number(pageB.id)])
+
+    const badTree = await readGet(
+      env,
+      token.token,
+      "/api/read/tree?space_id=abc"
+    )
+    expect(badTree.status).toBe(400)
+    const badSearch = await readGet(
+      env,
+      token.token,
+      "/api/read/search?q=test&space_id=0"
+    )
+    expect(badSearch.status).toBe(400)
   })
 })

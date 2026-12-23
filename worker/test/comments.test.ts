@@ -1180,4 +1180,90 @@ describe("Agent 令牌评论写端点鉴权与行为", () => {
     expect(comment.ownerName).toBeTruthy()
     expect(comment.bodyMd).toBe("Agent 隔离测试评论")
   })
+
+  it("令牌空间范围与限流：受限 write 令牌无法越界评论范围外空间，且无效令牌触发 429 限流", async () => {
+    const { env, admin, author, space, page } = await scenario()
+    const spaceB = await createSpace(env, admin, "评论空间B")
+    await addMember(env, admin, spaceB.id, author, "editor")
+    const pageB = await createPage(env, admin, "空间B页", spaceB.id)
+
+    // 给 author 签一支仅限空间 A 的 write 令牌
+    const tokenRes = await jsonRequest(
+      env,
+      "POST",
+      "/api/me/tokens",
+      { name: "scoped-write", kind: "write", spaceIds: [Number(space.id)] },
+      author
+    )
+    expect(tokenRes.status).toBe(201)
+    const { token } = (await tokenRes.json()) as { token: string }
+
+    // 空间 A 内允许发表与预览
+    const okPreview = await tokenRequest(
+      env,
+      "POST",
+      `/api/pages/${page.id}/comments/preview`,
+      token,
+      { bodyMd: "hello" }
+    )
+    expect(okPreview.status).toBe(200)
+    const okPost = await tokenRequest(
+      env,
+      "POST",
+      `/api/pages/${page.id}/comments`,
+      token,
+      { bodyMd: "空间 A 允许" }
+    )
+    expect(okPost.status).toBe(201)
+
+    // 空间 B 虽是成员，但不在 token_space_scopes 内 → 预览/发表均 404
+    const blockedPreview = await tokenRequest(
+      env,
+      "POST",
+      `/api/pages/${pageB.id}/comments/preview`,
+      token,
+      { bodyMd: "hello" }
+    )
+    expect(blockedPreview.status).toBe(404)
+    const blockedPost = await tokenRequest(
+      env,
+      "POST",
+      `/api/pages/${pageB.id}/comments`,
+      token,
+      { bodyMd: "越界评论" }
+    )
+    expect(blockedPost.status).toBe(404)
+
+    // 无效 Bearer 令牌连续失败 20 次触发 write_auth_fail 429 限流
+    for (let i = 0; i < 19; i += 1) {
+      const fail = await request(
+        env,
+        `/api/pages/${page.id}/comments/preview`,
+        {
+          method: "POST",
+          headers: {
+            authorization: "Bearer invalid-token",
+            "content-type": "application/json",
+            "cf-connecting-ip": "203.0.113.77"
+          },
+          body: JSON.stringify({ bodyMd: "x" })
+        }
+      )
+      expect(fail.status).toBe(401)
+    }
+    const throttled = await request(
+      env,
+      `/api/pages/${page.id}/comments/preview`,
+      {
+        method: "POST",
+        headers: {
+          authorization: "Bearer invalid-token",
+          "content-type": "application/json",
+          "cf-connecting-ip": "203.0.113.77"
+        },
+        body: JSON.stringify({ bodyMd: "x" })
+      }
+    )
+    expect(throttled.status).toBe(429)
+  })
 })

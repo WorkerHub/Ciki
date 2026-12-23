@@ -14,7 +14,7 @@
  * - 除站内图链接外，zip 内 MD 与 `.md` 产物**逐字一致**（规格 §3）；
  * - 站外图（非 `/api/files/` 或 key 形状不合规）一律原样保留，不抓取入包（规格 §5）。
  */
-import { CIKI_MD_ORIGIN, EMBED_LINK_LABEL } from "./tiptap-markdown"
+import { EMBED_LINK_LABEL, SITE_FILE_PATH_PREFIX } from "./tiptap-markdown"
 import { EMBED_KEY_RE, UPLOAD_KEY_RE } from "./upload"
 
 /** 标题清不出可用名字时的兜底（与一期前端同一口径）。 */
@@ -32,8 +32,8 @@ const IMAGE_DIR = "images"
 /** zip 内 embed 目录名（规格「Embed 内容块」§8）。 */
 const EMBED_DIR = "embeds"
 
-/** 站内图 URL 的固定前缀：常量 origin + `/api/files/`，与 MD 派生同一口径。 */
-const SITE_FILE_PREFIX = `${CIKI_MD_ORIGIN}/api/files/`
+/** 站内图 URL 的固定前缀：相对路径 `/api/files/`，与 MD 派生同一口径。 */
+const SITE_FILE_PREFIX = SITE_FILE_PATH_PREFIX
 
 function escapeRegExp(value: string): string {
   return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")

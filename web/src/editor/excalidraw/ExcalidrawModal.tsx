@@ -8,10 +8,13 @@ import {
   WelcomeScreen
 } from "@excalidraw/excalidraw"
 import "@excalidraw/excalidraw/index.css"
-import type { ExcalidrawImperativeAPI } from "@excalidraw/excalidraw/types"
+import type {
+  BinaryFiles,
+  ExcalidrawImperativeAPI
+} from "@excalidraw/excalidraw/types"
 import type { ExcalidrawElement } from "@excalidraw/excalidraw/element/types"
 import { Loader2, Palette } from "lucide-react"
-import { useEffect, useState } from "react"
+import { useEffect, useRef, useState } from "react"
 import { useTranslation } from "react-i18next"
 import { Button } from "@/components/ui/button"
 import { api, describeApiError } from "@/lib/api"
@@ -45,21 +48,26 @@ export function ExcalidrawModal({
   const [excalidrawAPI, setExcalidrawAPI] =
     useState<ExcalidrawImperativeAPI | null>(null)
   const [loadingScene, setLoadingScene] = useState(Boolean(sceneKey))
+  const [loadFailed, setLoadFailed] = useState(false)
   const [initialData, setInitialData] = useState<{
     elements?: readonly ExcalidrawElement[]
     appState?: Record<string, unknown>
+    files?: BinaryFiles
   } | null>(null)
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState("")
+  const resolvedModeRef = useRef(resolvedMode)
+  resolvedModeRef.current = resolvedMode
 
-  // 按 sceneKey 加载已有场景，不存在时视为空白画布
+  // 按 sceneKey 加载已有场景，不存在时视为空白画布；不依赖 resolvedMode，避免明暗切换重置未保存画布
   useEffect(() => {
     let cancelled = false
+    setLoadFailed(false)
     if (!sceneKey) {
       setInitialData({
         elements: [],
         appState: {
-          theme: resolvedMode,
+          theme: resolvedModeRef.current,
           isLoading: false
         }
       })
@@ -70,7 +78,7 @@ export function ExcalidrawModal({
     setLoadingScene(true)
     setError("")
 
-    fetch(`/api/files/${sceneKey}`)
+    fetch(`/api/files/${sceneKey}`, { credentials: "include" })
       .then(async (res) => {
         if (!res.ok) {
           throw new Error(`Failed to load scene: ${res.statusText}`)
@@ -83,19 +91,21 @@ export function ExcalidrawModal({
           elements: data.elements || [],
           appState: {
             ...(data.appState || {}),
-            theme: resolvedMode,
+            theme: resolvedModeRef.current,
             isLoading: false
-          }
+          },
+          files: data.files
         })
       })
       .catch((err) => {
         if (cancelled) return
         setError(describeApiError(err))
-        // 场景拉取失败以空白画布兜底，避免白屏卡死
+        setLoadFailed(true)
+        // 场景拉取失败时禁用保存，防止用空白画布误覆盖原有图表
         setInitialData({
           elements: [],
           appState: {
-            theme: resolvedMode,
+            theme: resolvedModeRef.current,
             isLoading: false
           }
         })
@@ -107,7 +117,7 @@ export function ExcalidrawModal({
     return () => {
       cancelled = true
     }
-  }, [sceneKey, resolvedMode])
+  }, [sceneKey])
 
   // 按 Esc 键退出（保存中不响应；输入框编辑中优先让组件自身处理 Esc）
   useEffect(() => {
@@ -216,7 +226,7 @@ export function ExcalidrawModal({
             type="button"
             size="sm"
             onClick={handleSave}
-            disabled={saving || loadingScene}
+            disabled={saving || loadingScene || loadFailed}
           >
             {saving ? (
               <>

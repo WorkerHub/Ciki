@@ -48,6 +48,9 @@ export const CLEANUP_LOCK_TTL_MS = 30 * 60 * 1000
 /** R2 list 的单页条数（Cloudflare 上限 1000）。 */
 const LIST_PAGE_SIZE = 1000
 
+/** 单次批量删除的对象数上限，减少 R2 子请求开销（R2 原生支持单次最多 1000 个 key）。 */
+const DELETE_BATCH_SIZE = 100
+
 /** 一种清理任务的描述（桶 + 引用集）。 */
 export interface CleanupKindSpec {
   kind: CleanupKind
@@ -334,6 +337,8 @@ export async function runBucketCleanup(
       const referenced = await spec.collectReferenced(env)
       counters.referenced = referenced.size
 
+      const candidates: string[] = []
+      const seenCursors = new Set<string>()
       let cursor: string | undefined
       do {
         const page = await bucket.list({ limit: LIST_PAGE_SIZE, cursor })
@@ -358,24 +363,45 @@ export async function runBucketCleanup(
             ? object.size
             : 0
 
-          if (counters.truncated || counters.deleted >= DELETE_LIMIT_PER_RUN) {
+          if (counters.truncated || candidates.length >= DELETE_LIMIT_PER_RUN) {
             counters.truncated = true
             continue
           }
-          if (options.dryRun) {
-            counters.deleted += 1
-            continue
-          }
+          candidates.push(object.key)
+        }
+        if (page.truncated && page.cursor && !seenCursors.has(page.cursor)) {
+          seenCursors.add(page.cursor)
+          cursor = page.cursor
+        } else {
+          cursor = undefined
+        }
+      } while (cursor)
+
+      if (options.dryRun) {
+        counters.deleted = candidates.length
+      } else if (candidates.length > 0) {
+        // 删除前二次复查引用集，封堵扫描期间内容去重写入/重新引用造成的 TOCTOU 误删。
+        const freshReferenced = await spec.collectReferenced(env)
+        const toDelete = candidates.filter((key) => !freshReferenced.has(key))
+
+        for (let i = 0; i < toDelete.length; i += DELETE_BATCH_SIZE) {
+          const chunk = toDelete.slice(i, i + DELETE_BATCH_SIZE)
           try {
-            await bucket.delete(object.key)
-            counters.deleted += 1
+            await bucket.delete(chunk)
+            counters.deleted += chunk.length
           } catch {
-            // 单个对象删不掉不影响整轮，失败单独计数（下一轮还会再遇到它）。
-            counters.failed += 1
+            // 批量失败时降级逐个删，保证单个坏对象不拖垮整批且失败数精确计数。
+            for (const key of chunk) {
+              try {
+                await bucket.delete(key)
+                counters.deleted += 1
+              } catch {
+                counters.failed += 1
+              }
+            }
           }
         }
-        cursor = page.truncated ? page.cursor : undefined
-      } while (cursor)
+      }
     } catch (err) {
       try {
         await writeRun(env, spec.kind, {

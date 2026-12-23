@@ -73,10 +73,13 @@ export const usePagesStore = create<PagesState>((set, get) => {
     }
   }
 
+  let loadSeq = 0
+
   const load = async (spaceId?: number | null) => {
     // 省略参数 = 沿用当前空间（写操作后重拉）；显式传 null = 走后端缺省的默认空间
     const next = spaceId === undefined ? get().spaceId : spaceId
     const switching = next !== get().spaceId
+    const seq = ++loadSeq
     if (switching) {
       pendingMoves = 0
       lastConfirmedTree = null
@@ -90,8 +93,10 @@ export const usePagesStore = create<PagesState>((set, get) => {
     })
     try {
       const tree = await pagesApi.tree(next)
+      if (seq !== loadSeq) return
       set({ tree, loading: false })
     } catch (error) {
+      if (seq !== loadSeq) return
       set({
         loading: false,
         error: describeApiError(error)
@@ -248,7 +253,10 @@ export const usePagesStore = create<PagesState>((set, get) => {
 
         try {
           await pagesApi.move(id, parentId, sortOrder, targetSpaceId)
-          await repairOrder([parentId, beforeParentId])
+          // 跨空间移动时只修复源空间旧父级排序，避免用目标空间的 parentId 错改源空间树
+          await repairOrder(
+            isSameSpace ? [parentId, beforeParentId] : [beforeParentId]
+          )
           if (lastConfirmedTree) {
             lastConfirmedTree = isSameSpace
               ? placeNodeInTree(lastConfirmedTree, id, parentId, sortOrder)

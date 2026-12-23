@@ -7,16 +7,23 @@ import { getTablePrefix } from "../lib/table-prefix"
 import { readBucketSize } from "../core/bucket-size"
 import { readDatabaseSize } from "../core/d1-size"
 import {
+  apiTokensTable,
+  challengesTable,
+  importTokensTable,
+  notificationsTable,
   pagesTable,
   revisionsTable,
   spacesTable,
+  tokenSpaceScopesTable,
   usersTable
 } from "../lib/tables"
 import {
   createApprovedUser,
+  deactivateAgentsByOwner,
   deleteUser,
   findUserByEmail,
   findUserById,
+  listAgentsByOwner,
   listUsers,
   updateUser,
   type UserRow
@@ -348,8 +355,48 @@ adminRoutes.put("/users/:id", async (c) => {
     }
     await deleteUserSessions(c.env.DB, prefix, uid)
   }
+  if (deactivated && user.kind === "human") {
+    await deactivateAgentsByOwner(c.env.DB, prefix, uid)
+  }
   return c.json({ success: true })
 })
+
+async function cleanupAndDeleteUserAccount(
+  db: D1Database,
+  prefix: string,
+  targetId: number
+): Promise<void> {
+  await deleteUserSessions(db, prefix, targetId)
+  await deleteUserPasskeys(db, prefix, targetId)
+  await deleteTotp(db, prefix, targetId)
+  await deleteUserEmailCodes(db, prefix, targetId)
+  await deleteSpaceMembershipsForUser(db, prefix, targetId)
+  await db.batch([
+    db
+      .prepare(
+        `DELETE FROM ${tokenSpaceScopesTable(prefix)}
+          WHERE token_id IN (
+            SELECT id FROM ${apiTokensTable(prefix)} WHERE user_id = ?
+          )`
+      )
+      .bind(targetId),
+    db
+      .prepare(`DELETE FROM ${apiTokensTable(prefix)} WHERE user_id = ?`)
+      .bind(targetId),
+    db
+      .prepare(`DELETE FROM ${importTokensTable(prefix)} WHERE user_id = ?`)
+      .bind(targetId),
+    db
+      .prepare(`DELETE FROM ${challengesTable(prefix)} WHERE user_id = ?`)
+      .bind(targetId),
+    db
+      .prepare(
+        `DELETE FROM ${notificationsTable(prefix)} WHERE recipient_id = ?`
+      )
+      .bind(targetId)
+  ])
+  await deleteUser(db, prefix, targetId)
+}
 
 adminRoutes.delete("/users/:id", async (c) => {
   const prefix = getTablePrefix(c.env)
@@ -361,12 +408,13 @@ adminRoutes.delete("/users/:id", async (c) => {
   const user = await findUserById(c.env.DB, prefix, uid)
   if (!user) return c.json({ error: "User not found" }, 404)
 
-  await deleteUserSessions(c.env.DB, prefix, uid)
-  await deleteUserPasskeys(c.env.DB, prefix, uid)
-  await deleteTotp(c.env.DB, prefix, uid)
-  await deleteUserEmailCodes(c.env.DB, prefix, uid)
-  await deleteSpaceMembershipsForUser(c.env.DB, prefix, uid)
-  await deleteUser(c.env.DB, prefix, uid)
+  if (user.kind === "human") {
+    const ownedAgents = await listAgentsByOwner(c.env.DB, prefix, uid)
+    for (const agent of ownedAgents) {
+      await cleanupAndDeleteUserAccount(c.env.DB, prefix, agent.id)
+    }
+  }
+  await cleanupAndDeleteUserAccount(c.env.DB, prefix, uid)
   return c.json({ success: true })
 })
 
@@ -397,6 +445,9 @@ adminRoutes.post("/users/:id/reject", async (c) => {
     is_active: 0
   })
   await deleteUserSessions(c.env.DB, prefix, uid)
+  if (user.kind === "human") {
+    await deactivateAgentsByOwner(c.env.DB, prefix, uid)
+  }
   return c.json({ success: true })
 })
 

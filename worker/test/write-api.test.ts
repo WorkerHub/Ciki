@@ -808,9 +808,7 @@ describe("写接口：改页", () => {
     expect(row.content_html).toContain('alt="架构设计图"')
     expect(row.content_html).toContain('width="720"')
     expect(row.content_text).toContain("架构设计图")
-    expect(row.content_md).toContain(
-      `![架构设计图](https://ciki.oneboy.app/api/files/${previewKey})`
-    )
+    expect(row.content_md).toContain(`![架构设计图](/api/files/${previewKey})`)
 
     // 更新页面继续带画布块
     const updated = await writeRequest(
@@ -1558,7 +1556,7 @@ describe("写接口：图片上传（第五端点）", () => {
     expect(detailBody.contentHtml).toContain('data-height="500"')
     expect(detailBody.contentHtml).toContain('data-name="anim.html"')
     expect(detailBody.contentMd).toContain(
-      `[HTML 动画：anim.html](https://ciki.oneboy.app/api/files/${embed.key})`
+      `[HTML 动画：anim.html](/api/files/${embed.key})`
     )
   })
 })

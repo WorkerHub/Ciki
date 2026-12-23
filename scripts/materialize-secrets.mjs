@@ -148,6 +148,18 @@ if (toml.includes("_PLACEHOLDER")) {
 const secrets = {}
 for (const key of SECRET_KEYS) secrets[key] = config[key]
 
+// 最小权限优先：若提供了专用只读令牌 D1_READ_API_TOKEN，则运行时只注入它来读取
+// D1 库体积，不把具备部署/编辑权限的 CLOUDFLARE_API_TOKEN 暴露进 Worker 运行时。
+const rawD1ReadToken = process.env.D1_READ_API_TOKEN
+const d1ReadToken =
+  typeof rawD1ReadToken === "string" ? rawD1ReadToken.trim() : ""
+if (d1ReadToken !== "" && !isPlaceholder(d1ReadToken)) {
+  secrets.CLOUDFLARE_API_TOKEN = d1ReadToken
+  console.log(
+    "CLOUDFLARE_API_TOKEN (runtime): 已使用最小权限 D1_READ_API_TOKEN 替换部署令牌"
+  )
+}
+
 // 可选项单独判定三态：只认“非空且不是占位值”，否则当作未配置（与运行时的
 // wakerSigningKey() 同口径）；trim 后全等保留值 `false` 则是「显式关闭」，
 // 该值必须原样上传给运行时才能生效。日志只说配没配/关没关，绝不打印值。
@@ -156,7 +168,9 @@ for (const name of OPTIONAL_SECRET_KEYS) {
   const raw = process.env[name]
   const value = typeof raw === "string" ? raw.trim() : ""
   if (value === "" || isPlaceholder(value)) {
-    console.log(`${name}: 未配置（月度 R2 清理走 Worker 内置 Cron Trigger）`)
+    console.log(
+      `${name}: 未配置（wrangler.toml 默认 crons = []，不自动触发；如需内置 Cron 请在 wrangler.toml 配置 crons）`
+    )
     continue
   }
   secrets[name] = value

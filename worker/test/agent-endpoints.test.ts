@@ -1179,4 +1179,73 @@ describe("Agent 令牌空间范围端到端生效模型（双重约束：成员�
       ((await spacesAfterRemove.json()) as { spaces: unknown[] }).spaces
     ).toEqual([])
   })
+
+  it("停用或删除人类 owner 后，名下 Agent 令牌立即失效且删除 owner 时级联清理 Agent", async () => {
+    const { env } = await initializedContext()
+    const admin = await adminSession(env)
+    const owner = await userSession(env, admin, "owner-revoke@example.com")
+    const ownerMe = (await (
+      await jsonRequest(env, "GET", "/api/me", undefined, owner)
+    ).json()) as { id: number }
+
+    const createBotRes = await jsonRequest(
+      env,
+      "POST",
+      "/api/me/agents",
+      { username: "owner-bound-bot" },
+      owner
+    )
+    expect(createBotRes.status).toBe(201)
+    const bot = (await createBotRes.json()) as AgentSummary
+
+    const tokenRes = await jsonRequest(
+      env,
+      "POST",
+      `/api/me/agents/${bot.id}/tokens`,
+      { name: "bot-read", kind: "read" },
+      owner
+    )
+    expect(tokenRes.status).toBe(201)
+    const { token } = (await tokenRes.json()) as IssuedToken
+
+    // 初始有效
+    const beforeDisable = await request(env, "/api/read/spaces", {
+      headers: { authorization: `Bearer ${token}` }
+    })
+    expect(beforeDisable.status).toBe(200)
+
+    // 管理员停用人类 owner → Agent 令牌立刻 401
+    const disableRes = await jsonRequest(
+      env,
+      "PUT",
+      `/api/admin/users/${ownerMe.id}`,
+      { isActive: false },
+      admin
+    )
+    expect(disableRes.status).toBe(200)
+
+    const afterDisable = await request(env, "/api/read/spaces", {
+      headers: { authorization: `Bearer ${token}` }
+    })
+    expect(afterDisable.status).toBe(401)
+
+    // 管理员删除人类 owner → 名下 Agent 账号被级联删除
+    const deleteRes = await jsonRequest(
+      env,
+      "DELETE",
+      `/api/admin/users/${ownerMe.id}`,
+      undefined,
+      admin
+    )
+    expect(deleteRes.status).toBe(200)
+
+    const profileRes = await jsonRequest(
+      env,
+      "GET",
+      `/api/users/${bot.id}/profile`,
+      undefined,
+      admin
+    )
+    expect(profileRes.status).toBe(404)
+  })
 })

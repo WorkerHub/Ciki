@@ -23,6 +23,7 @@ import type { Context } from "hono"
 import { canDeleteComment, canEditComment } from "../core/comment-access"
 import { createCommentNotifications } from "../core/comment-notifications"
 import { resolveSpaceRole, type SpaceRole } from "../core/space-access"
+import { tokenScopeAllows } from "../core/token-scope"
 import {
   getCommentWithAuthor,
   insertComment,
@@ -115,6 +116,13 @@ async function commentTarget(
   const prefix = getTablePrefix(c.env)
   const page = await getPageRow(c.env.DB, prefix, pageId)
   if (!page || page.deleted_at) return null
+  const tokenScope = c.get("tokenScope")
+  if (
+    tokenScope !== undefined &&
+    !tokenScopeAllows(tokenScope, page.space_id)
+  ) {
+    return null
+  }
   const role = await resolveSpaceRole(
     c.env.DB,
     prefix,

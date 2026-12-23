@@ -313,9 +313,7 @@ describe("导入接口：令牌鉴权与四个端点", () => {
     expect(page.contentHtml).toContain('alt="架构设计图"')
     expect(page.contentHtml).toContain('width="720"')
     expect(page.contentText).toContain("架构设计图")
-    expect(page.contentMd).toContain(
-      `![架构设计图](https://ciki.oneboy.app/api/files/${previewKey})`
-    )
+    expect(page.contentMd).toContain(`![架构设计图](/api/files/${previewKey})`)
 
     // 画布中的文字能通过全文搜索命中
     const search = (await (

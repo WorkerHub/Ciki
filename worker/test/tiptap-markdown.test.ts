@@ -12,7 +12,7 @@ import { readFileSync, readdirSync } from "node:fs"
 import path from "node:path"
 import { describe, expect, it } from "vitest"
 import {
-  CIKI_MD_ORIGIN,
+  SITE_FILE_PATH_PREFIX,
   derivePageMarkdown,
   serializeTiptapMarkdown
 } from "../src/lib/tiptap-markdown"
@@ -58,8 +58,8 @@ describe("TipTap JSON → Markdown 夹具", () => {
 })
 
 describe("MD 派生的降级口径", () => {
-  it("图片的站点前缀是本站完整地址", () => {
-    expect(CIKI_MD_ORIGIN).toBe("https://ciki.oneboy.app")
+  it("站内文件路径使用相对前缀，不硬编码域名", () => {
+    expect(SITE_FILE_PATH_PREFIX).toBe("/api/files/")
   })
 
   it("严格版遇到非法文档抛 TiptapRenderError（与 HTML 渲染同一份校验）", () => {
@@ -100,7 +100,7 @@ describe("Excalidraw 画布块 Markdown 派生", () => {
     }
     const md = serializeTiptapMarkdown(doc)
     expect(md).toBe(
-      "![模块A：网关 模块B：存储 模块C：计算\\[核心\\]](https://ciki.oneboy.app/api/files/pages/11111111-2222-3333-4444-555555555555.png)"
+      "![模块A：网关 模块B：存储 模块C：计算\\[核心\\]](/api/files/pages/11111111-2222-3333-4444-555555555555.png)"
     )
     expect(md).not.toContain("\n")
   })
@@ -123,7 +123,40 @@ describe("htmlEmbed 内容块 Markdown 派生", () => {
     }
     const md = serializeTiptapMarkdown(doc)
     expect(md).toBe(
-      "[HTML 动画：物理引擎 \\[DEMO\\] 分步动画](https://ciki.oneboy.app/api/files/embeds/550e8400-e29b-41d4-a716-446655440000.html)"
+      "[HTML 动画：物理引擎 \\[DEMO\\] 分步动画](/api/files/embeds/550e8400-e29b-41d4-a716-446655440000.html)"
     )
+  })
+})
+
+describe("表格极端合并单元格防护（防 OOM / CPU DoS）", () => {
+  it("超大 colspan / rowspan 被安全截断，不会爆内存或卡死", () => {
+    const doc = {
+      type: "doc",
+      content: [
+        {
+          type: "table",
+          content: [
+            {
+              type: "tableRow",
+              content: [
+                {
+                  type: "tableCell",
+                  attrs: { colspan: 100000, rowspan: 1000 },
+                  content: [
+                    {
+                      type: "paragraph",
+                      content: [{ type: "text", text: "boom" }]
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+    const md = serializeTiptapMarkdown(doc)
+    expect(md).toContain("boom")
+    expect(md.length).toBeLessThan(100_000)
   })
 })

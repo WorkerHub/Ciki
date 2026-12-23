@@ -291,6 +291,30 @@ function schemaV10(prefix: string): string {
 ALTER TABLE ${users} ADD COLUMN owner_user_id INTEGER DEFAULT NULL`
 }
 
+async function applySchemaV10(ctx: MigrationContext): Promise<void> {
+  const { db, prefix } = ctx
+  const users = usersTable(prefix)
+  const columns = await db
+    .prepare(`PRAGMA table_info(${users})`)
+    .all<{ name: string }>()
+  const colNames = new Set(columns.results.map((c) => c.name))
+  // 按列幂等补齐，避免两条 ALTER TABLE 中途失败后重跑撞 duplicate column name 永久卡死。
+  if (!colNames.has("kind")) {
+    await db
+      .prepare(
+        `ALTER TABLE ${users} ADD COLUMN kind TEXT NOT NULL DEFAULT 'human'`
+      )
+      .run()
+  }
+  if (!colNames.has("owner_user_id")) {
+    await db
+      .prepare(
+        `ALTER TABLE ${users} ADD COLUMN owner_user_id INTEGER DEFAULT NULL`
+      )
+      .run()
+  }
+}
+
 async function schemaV10Applied(ctx: MigrationContext): Promise<boolean> {
   const { db, prefix, applied } = ctx
   if (applied.has(AGENT_IDENTITY_MIGRATION_NAME)) return true
@@ -305,6 +329,7 @@ async function schemaV10Applied(ctx: MigrationContext): Promise<boolean> {
 const SCHEMA_V10: Migration = {
   name: AGENT_IDENTITY_MIGRATION_NAME,
   sql: "",
+  apply: applySchemaV10,
   isApplied: schemaV10Applied
 }
 

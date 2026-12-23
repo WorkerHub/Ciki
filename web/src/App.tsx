@@ -14,7 +14,6 @@ import {
 import { SpaceRoute } from "@/components/SpaceRoute"
 import { Toaster } from "@/components/ui/sonner"
 import { NotFound } from "@/pages/NotFound"
-import { PageEdit } from "@/pages/PageEdit"
 
 const AppShell = lazy(() =>
   import("@/components/AppShell").then((module) => ({
@@ -71,6 +70,9 @@ const RootRedirect = lazy(() =>
 )
 const PageView = lazy(() =>
   import("@/pages/PageView").then((module) => ({ default: module.PageView }))
+)
+const PageEdit = lazy(() =>
+  import("@/pages/PageEdit").then((module) => ({ default: module.PageEdit }))
 )
 const ProfilePage = lazy(() =>
   import("@/pages/ProfilePage").then((module) => ({

@@ -131,7 +131,7 @@ export function buildOpenApiSpec(version: string): Record<string, unknown> {
             title: { type: "string", description: "页面标题" },
             snippet: {
               type: "string",
-              description: "带匹配高亮标记的内容摘要"
+              description: "纯文本匹配摘要（不含 HTML），由调用方自行高亮"
             },
             updated_at: {
               type: "string",

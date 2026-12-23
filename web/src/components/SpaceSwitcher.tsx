@@ -8,14 +8,23 @@ import {
   Settings,
   Upload
 } from "lucide-react"
-import { useState } from "react"
+import { lazy, Suspense, useState } from "react"
 import { useTranslation } from "react-i18next"
 import { useNavigate } from "react-router"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { CreateSpaceDialog } from "@/components/CreateSpaceDialog"
-import { ExportSpaceDialog } from "@/components/ExportSpaceDialog"
-import { ImportSpaceDialog } from "@/components/ImportSpaceDialog"
+
+const ExportSpaceDialog = lazy(() =>
+  import("@/components/ExportSpaceDialog").then((module) => ({
+    default: module.ExportSpaceDialog
+  }))
+)
+const ImportSpaceDialog = lazy(() =>
+  import("@/components/ImportSpaceDialog").then((module) => ({
+    default: module.ImportSpaceDialog
+  }))
+)
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -241,19 +250,26 @@ export function SpaceSwitcher({
         onOpenChange={setCreateOpen}
         onSuccess={() => onNavigate?.()}
       />
-      {current ? (
-        <ExportSpaceDialog
-          spaceId={current.id}
-          spaceName={current.name}
-          open={exportOpen}
-          onOpenChange={setExportOpen}
-        />
+      {current && exportOpen ? (
+        <Suspense fallback={null}>
+          <ExportSpaceDialog
+            spaceId={current.id}
+            spaceName={current.name}
+            spaceSlug={current.slug}
+            open={exportOpen}
+            onOpenChange={setExportOpen}
+          />
+        </Suspense>
       ) : null}
-      <ImportSpaceDialog
-        open={importOpen}
-        onOpenChange={setImportOpen}
-        onSuccess={() => onNavigate?.()}
-      />
+      {importOpen ? (
+        <Suspense fallback={null}>
+          <ImportSpaceDialog
+            open={importOpen}
+            onOpenChange={setImportOpen}
+            onSuccess={() => onNavigate?.()}
+          />
+        </Suspense>
+      ) : null}
     </div>
   )
 }
