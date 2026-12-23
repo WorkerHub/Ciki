@@ -123,5 +123,32 @@ export async function applyPageMove(
   }
   await db.batch(statements)
 
+  // 并发移动兜底校验：若并发请求在 batch 提交期间形成了环（例如 A→B 与 B→A 同时提交），
+  // 立即把本页位置回退为移动前状态并返回 page_move_cycle。
+  if (parentId !== null) {
+    const postSubtree = await listSubtreeIds(db, prefix, page.id)
+    if (postSubtree.includes(parentId)) {
+      const revertStatements: D1PreparedStatement[] = []
+      if (page.space_id !== targetSpaceId) {
+        revertStatements.push(
+          updateSubtreeSpace(db, prefix, page.id, page.space_id)
+        )
+      }
+      revertStatements.push(
+        updatePagePlacement(
+          db,
+          prefix,
+          page.id,
+          page.space_id,
+          page.parent_id,
+          page.sort_order,
+          now
+        )
+      )
+      await db.batch(revertStatements)
+      return { ok: false, error: "page_move_cycle" }
+    }
+  }
+
   return { ok: true }
 }

@@ -117,9 +117,15 @@ export async function findApiToken(
   const kindFilter = options.kind ? " AND t.kind = ?" : ""
   const sql = `SELECT t.id AS tokenId, t.user_id AS userId, t.kind AS kind,
                       u.role AS role, u.is_active AS isActive,
-                      u.approval_status AS approvalStatus
+                      u.approval_status AS approvalStatus,
+                      u.kind AS userKind,
+                      o.id AS ownerId,
+                      o.is_active AS ownerIsActive,
+                      o.approval_status AS ownerApprovalStatus
                  FROM ${apiTokensTable(prefix)} t
                  JOIN ${usersTable(prefix)} u ON u.id = t.user_id
+                 LEFT JOIN ${usersTable(prefix)} o
+                   ON u.kind = 'agent' AND o.id = u.owner_user_id
                 WHERE t.token_hash = ? AND t.revoked_at IS NULL${kindFilter}`
   const statement = db.prepare(sql)
   const row = await (options.kind
@@ -132,9 +138,21 @@ export async function findApiToken(
     role: string
     isActive: number
     approvalStatus: string
+    userKind: string
+    ownerId: number | null
+    ownerIsActive: number | null
+    ownerApprovalStatus: string | null
   }>()
   if (!row) return null
   if (!row.isActive || row.approvalStatus !== "approved") return null
+  if (
+    row.userKind === "agent" &&
+    (row.ownerId === null ||
+      !row.ownerIsActive ||
+      row.ownerApprovalStatus !== "approved")
+  ) {
+    return null
+  }
   return {
     tokenId: row.tokenId,
     userId: row.userId,

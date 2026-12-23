@@ -213,7 +213,12 @@ export function sniffImage(bytes: Uint8Array): ImageType | null {
 type UploadRejected = { ok: false; response: Response }
 
 export type UploadRead =
-  | { ok: true; bytes: Uint8Array; type: ImageType }
+  | {
+      ok: true
+      body: Uint8Array | ReadableStream<Uint8Array>
+      size: number
+      type: ImageType
+    }
   | UploadRejected
 
 /**
@@ -323,7 +328,8 @@ export async function readUpload(
 
     return {
       ok: true,
-      bytes: sanitizedBytes,
+      body: sanitizedBytes,
+      size: sanitizedBytes.length,
       type: { mime: "application/json", ext: "json" }
     }
   }
@@ -342,15 +348,21 @@ export async function readUpload(
     }
   }
 
-  const bytes = new Uint8Array(await file.arrayBuffer())
-  const type = sniffImage(bytes)
+  // 只读取前 16 字节做魔数嗅探，避免对大图片（最高 100MB）整块二次拷贝进内存。
+  const header = new Uint8Array(await file.slice(0, 16).arrayBuffer())
+  const type = sniffImage(header)
   if (type) {
-    return { ok: true, bytes, type }
+    return {
+      ok: true,
+      body: file.stream() as ReadableStream<Uint8Array>,
+      size: file.size,
+      type
+    }
   }
 
   if (allowJson) {
     if (file.size <= MAX_SCENE_BYTES) {
-      const text = new TextDecoder().decode(bytes)
+      const text = await file.text()
       const sanitized = sanitizeExcalidrawSceneJson(text)
       if (sanitized) {
         const sanitizedBytes = new TextEncoder().encode(
@@ -371,7 +383,8 @@ export async function readUpload(
         }
         return {
           ok: true,
-          bytes: sanitizedBytes,
+          body: sanitizedBytes,
+          size: sanitizedBytes.length,
           type: { mime: "application/json", ext: "json" }
         }
       }
@@ -430,9 +443,9 @@ export async function storeImageUpload(
   const read = await readUpload(c, allowJson, maxBytes)
   if (!read.ok) return read
 
-  const { bytes, type } = read
+  const { body, size, type } = read
   const key = `${category}/${crypto.randomUUID()}.${type.ext}`
-  await c.env.R2.put(key, bytes, {
+  await c.env.R2.put(key, body, {
     httpMetadata: { contentType: type.mime },
     // R2 的 customMetadata 只收字符串：整数用户 id 在这里转成十进制文本。
     customMetadata: { uploaderId: String(uploaderId), category }
@@ -444,7 +457,7 @@ export async function storeImageUpload(
       key,
       url: `/api/files/${key}`,
       contentType: type.mime,
-      size: bytes.length
+      size
     }
   }
 }

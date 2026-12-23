@@ -52,7 +52,7 @@ Screenshots were captured from a local run (`wrangler dev` with a local D1/R2); 
 - **Backend**: Cloudflare Workers + Hono (TypeScript), D1 (SQLite) + FTS5 full-text search
 - **Frontend**: React 19 + Vite + TypeScript, Tailwind CSS v4, shadcn/ui (Nova style) + Kumo + Radix UI
 - **Editor**: TipTap 3 (StarterKit / CodeBlockLowlight / Table / TaskList / Image / Link / Underline)
-- **Storage**: D1 for pages, versions and users; R2 for images; the Worker also serves the frontend static assets
+- **Storage**: D1 for page metadata, revision index and users; two R2 buckets for images/assets (`ciki-assets`) and page/revision bodies (`ciki-content`); the Worker also serves the frontend static assets
 - **Interaction**: react-resizable-panels (split panes), dnd-kit (page tree drag and drop), Zustand (state), Lucide (icons), Motion (animation)
 - **Tooling and deployment**: pnpm monorepo, GitHub Actions + Wrangler
 - **API contract**: see [`docs/api-contract.md`](docs/api-contract.md)
@@ -98,14 +98,15 @@ Open the fork's Settings → Secrets and variables → Actions. Keep resource ID
 
 **Secrets** (Secrets tab → New repository secret, one at a time)
 
-| Secret                  | Purpose                                                                                                                                                                                                                                                                                                                               |
-| ----------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `CLOUDFLARE_API_TOKEN`  | Cloudflare API token. The "Edit Cloudflare Workers" template works; make sure the permissions include Workers Scripts edit, D1 edit and R2 edit (add whichever is missing). The same token is shared with the Worker at runtime: it also reads the database size through the D1 REST API, so it needs D1 read (included in "D1 edit") |
-| `CLOUDFLARE_ACCOUNT_ID` | Cloudflare account ID (copy it from the right side of the dashboard home page)                                                                                                                                                                                                                                                        |
-| `D1_DATABASE_ID`        | The D1 Database ID noted in the previous step                                                                                                                                                                                                                                                                                         |
-| `ENCRYPTION_KEY`        | AES-GCM key for TOTP secrets, 32 bytes, either base64 (44 chars) or hex (64 chars). Store a copy in your password manager first; do not change it after deploying, or every enrolled two-factor setup stops working and users must enroll again                                                                                       |
-| `SETUP_SECRET`          | Token for database initialization, any random string (e.g. 32 hex chars)                                                                                                                                                                                                                                                              |
-| `WAKER_SIGNING_KEY`     | **Optional.** Absent → the Worker's built-in Cron sweeps orphaned R2 objects monthly; with the key waker gives when the project is created → driven by waker callbacks instead; `false` → automatic cleanup off. Keep it in GitHub Secrets, never in the repository                                                                   |
+| Secret                  | Purpose                                                                                                                                                                                                                                                                                                                                                    |
+| ----------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `CLOUDFLARE_API_TOKEN`  | Cloudflare API token. The "Edit Cloudflare Workers" template works; make sure the permissions include Workers Scripts edit, D1 edit and R2 edit (add whichever is missing). If `D1_READ_API_TOKEN` is not set, the Worker runtime also reuses this token to read database size via the D1 REST API                                                         |
+| `D1_READ_API_TOKEN`     | **Optional (recommended, least privilege).** Read-only token with `Account > D1 > Read`. When set, the deploy script injects only this token into the Worker runtime instead of the edit-privileged `CLOUDFLARE_API_TOKEN`                                                                                                                                 |
+| `CLOUDFLARE_ACCOUNT_ID` | Cloudflare account ID (copy it from the right side of the dashboard home page)                                                                                                                                                                                                                                                                             |
+| `D1_DATABASE_ID`        | The D1 Database ID noted in the previous step                                                                                                                                                                                                                                                                                                              |
+| `ENCRYPTION_KEY`        | AES-GCM key for sensitive secrets (TOTP secrets, SMTP password, Resend API key), 32 bytes, either base64 (44 chars) or hex (64 chars). Store a copy in your password manager first; do not change it after deploying, or enrolled two-factor setups and stored email credentials stop decrypting                                                           |
+| `SETUP_SECRET`          | Token for database initialization, any random string (e.g. 32 hex chars)                                                                                                                                                                                                                                                                                   |
+| `WAKER_SIGNING_KEY`     | **Optional.** `worker/wrangler.toml` ships with `crons = []` (automatic monthly cleanup is waker-only by default): set the waker key → driven by waker callbacks; unset or `false` → no automatic trigger (manual admin cleanup still works). To use Cloudflare Cron instead, also add `crons` back to `worker/wrangler.toml`. Keep in GitHub Secrets only |
 
 **Variables** (Variables tab → New repository variable)
 
@@ -130,22 +131,20 @@ Array.from(crypto.getRandomValues(new Uint8Array(32)), (b) =>
 
 `SETUP_SECRET` only has to be random, so either result works for it too. If you prefer a shell, `openssl rand -base64 32` and `openssl rand -hex 16` are equivalent.
 
-These five required Secrets (plus the optional `WAKER_SIGNING_KEY`) and two Variables are everything the deployment needs: `deploy.yml` references only these names. A missing required item, a value still in template form (`*_PLACEHOLDER` / `replace-with-*`), or an `ENCRYPTION_KEY` that is not 32 bytes makes the deploy abort before uploading and name the offending item — no empty or placeholder value is ever substituted. A missing `WAKER_SIGNING_KEY` merely means "use the built-in Cron" and never fails the deploy.
+These five required Secrets (plus the optional `D1_READ_API_TOKEN` and `WAKER_SIGNING_KEY`) and two Variables are everything the deployment needs: `deploy.yml` references only these names. A missing required item, a value still in template form (`*_PLACEHOLDER` / `replace-with-*`), or an `ENCRYPTION_KEY` that is not 32 bytes makes the deploy abort before uploading and name the offending item — no empty or placeholder value is ever substituted. A missing `WAKER_SIGNING_KEY` simply leaves waker callbacks disabled and never fails the deploy.
 
-### 4. Deploy
+### 4. Deploy and auto-migrate
 
 Go to **Actions → Deploy → Run workflow** and trigger the deploy manually.
 
-The deploy workflow does four things in order: build the frontend → resolve secrets and the `wrangler.toml` placeholders → create the R2 bucket when missing → `wrangler deploy`. It does not create tables; that happens in the next step.
+The deploy workflow does five things in order: build the frontend → resolve secrets and the `wrangler.toml` placeholders → create missing R2 buckets → `wrangler deploy` → run `POST /api/setup` to apply pending database migrations and self-verify versions (if `workers.dev` was disabled beforehand, it is automatically disabled again once migration finishes). Already-applied migrations are idempotently skipped (reported as `skipped`).
 
-### 5. Initialize the database
+### 5. Manual database initialization (optional / custom default-space language)
 
-A successful deploy only means the Worker is live; the tables do not exist yet. Open the site in a browser: an uninitialized deployment redirects to the `/setup` page.
+When deploying via GitHub Actions, step 4 already initializes and migrates the database automatically. If you deploy manually with `wrangler deploy` or want to pick the initial default-space language on a brand-new database, you can run setup via either option:
 
-1. Enter `SETUP_SECRET` (it travels only in the `X-Setup-Secret` request header, never in the URL).
-2. Submit; the endpoint only runs migrations and the page shows the effective table prefix and the list of migrations it ran. Check the prefix against your expectation.
-
-**Optional** (needs a local terminal): if you prefer the command line, you can run the same step with curl on your machine; input is not echoed and does not reach shell history:
+- Open the uninitialized site in a browser (it redirects to `/setup`) and submit `SETUP_SECRET` (sent only in `X-Setup-Secret`, never in the URL).
+- Or run `curl` locally (input is not echoed and does not reach shell history):
 
 ```bash
 read -rs SETUP_SECRET
@@ -154,9 +153,7 @@ curl -X POST https://<your-site-domain>/api/setup -H "X-Setup-Secret: $SETUP_SEC
 unset SETUP_SECRET
 ```
 
-The optional `language` tells the new database which language to name the seeded default space in: `en` → "Default Space", `zh` → 「默认空间」. Omit it and the server falls back to `Accept-Language` (English only when the first tag starts with `en`), then to `zh`. The browser setup page sends the current interface language for you. It only applies to a brand-new database: existing spaces are never renamed.
-
-The deployment pipeline automatically runs database upgrades and self-verifies versions after deploying the Worker (by calling `POST /api/setup` to apply pending migrations and validate the ledger). Already-applied migrations are idempotently skipped (reported as `skipped`); the admin console and setup page do not provide manual upgrade triggers, and the UI offers no drop-table or wipe-database action.
+The optional `language` tells the new database which language to name the seeded default space in: `en` → "Default Space", `zh` → 「默认空间」. Omit it and the server falls back to `Accept-Language` (English only when the first tag starts with `en`), then to `zh`. The browser setup page sends the current interface language for you. It only applies to a brand-new database: existing spaces are never renamed. The admin console and setup page do not provide manual upgrade triggers, drop-table, or wipe-database actions.
 
 ### 6. Register the admin
 
@@ -221,7 +218,7 @@ The complete API, fields, error codes and migration notes live in [`docs/api-con
 - Three kinds of credentials, each for its own surface: the web app and management endpoints (`/api/me/*` and the like) use the session cookie (`ciki_session`, HttpOnly / Secure / SameSite=Strict, sliding 7-day expiry); `/api/read/*` and `/api/write/*` use API Tokens (`Authorization: Bearer`); `/api/import/*` uses browser extension credentials (also `Authorization: Bearer`). The three are not interchangeable, and public routes need no credential.
 - The import endpoints under `/api/import/*` accept only `Authorization: Bearer <browser extension credential>`, never a session cookie. Ciki Helper uses them to list writable spaces and parent pages, check for same-title pages, upload images and write pages. Create the credential in the Settings "Browser extension" card; you can hold several and revoke them one by one, and the plaintext is shown only once.
 - The read and write endpoints — `/api/read/*` (space list, page tree, full-text search, single page) and `/api/write/*` (create, edit, move, soft-delete, image upload) — accept only API Tokens: the read endpoints take read-only and read-write Tokens, the write endpoints only read-write ones. Create Tokens in the Settings "API Token" card: pick read-only or read-write (fixed after creation), hold several, scope each to spaces (visible range = member permissions ∩ Token scope, narrowing only), revoke them one by one; only hashes are stored, and the plaintext is shown only once. Request bodies and error codes are in the contract.
-- Images are served from `/api/files/:key` and require a login session; there are no public links.
+- Images are served from `/api/files/:key` and require a login session plus space-reference/uploader authorization (avatars are readable by any logged-in user); there are no public links.
 
 ## License
 
@@ -252,10 +249,9 @@ Each bucket is listed and pruned only by its own cleanup kind, and the lock plus
 
 Before enabling content GC for the first time, run a dry run from Admin → Others (`POST /api/admin/r2-cleanup` with `{"kind":"content","dryRun":true}`): `prunable` / `prunableBytes` in the response are the number and size of objects that would be deleted (not capped by the per-run limit); check them against expectations (for example orphans left by a failed migration) before running for real.
 
-There is exactly one switch — the value of the GitHub Secret `WAKER_SIGNING_KEY` (three states):
+The repository's `worker/wrangler.toml` sets `[triggers] crons = []` (**automatic monthly cleanup is waker-only by default**), controlled by the GitHub Secret `WAKER_SIGNING_KEY` (three states):
 
-- **Absent (default)**: the Worker's built-in Cron Trigger runs it, configured in `worker/wrangler.toml` as `0 17 1 * *` (UTC). Cloudflare cron is always interpreted in UTC and "01:00 in Asia/Shanghai on the 1st" falls on the previous UTC month's last day, which a 5-field cron cannot express, so this is 17:00 UTC on the 1st = **01:00 in Asia/Shanghai on the 2nd** (low-traffic, once a month). The waker callback then fails closed with `500 signing_key_missing`.
-- **Present**: waker platform callbacks drive it and `scheduled()` notices a real key and steps aside (the `[triggers]` block stays, the value decides). Register one job once in the waker console:
+- **Present (recommended)**: waker platform callbacks drive it and `scheduled()` notices a real key and steps aside. Register one job once in the waker console:
 
 | Field        | Value                                             |
 | ------------ | ------------------------------------------------- |
@@ -264,9 +260,10 @@ There is exactly one switch — the value of the GitHub Secret `WAKER_SIGNING_KE
 | cron         | `0 1 1 * *`                                       |
 | Timezone     | `Asia/Shanghai` (= 01:00 on the 1st, low traffic) |
 
-- **Set to `false` (explicitly off)**: change the GitHub Secret `WAKER_SIGNING_KEY` to `false` and redeploy and all automatic cleanup stops — neither the built-in Cron nor the waker callback runs (`scheduled()` logs a single "explicitly off" line and skips, the callback endpoint returns `500 signing_key_missing`). It is a reserved value and case-sensitive: only lowercase `false` counts. Only the automatic trigger is switched off; manual cleanup from Admin → Others and `POST /api/admin/r2-cleanup` keeps working. **Remember to also disable the `monthly-r2-orphan-cleanup` job in the waker console**, otherwise it keeps calling back once a month and is bound to fail.
+- **Absent (default)**: because `worker/wrangler.toml` ships with `crons = []`, leaving `WAKER_SIGNING_KEY` unset means no automatic cleanup runs (the waker callback also fails closed with `500 signing_key_missing`); manual admin cleanup keeps working. If you want Cloudflare's built-in Cron instead, set `crons = ["0 17 1 * *"]` in `worker/wrangler.toml` (17:00 UTC on the 1st = 01:00 `Asia/Shanghai` on the 2nd) and redeploy; if a previous `WAKER_SIGNING_KEY` secret exists on Cloudflare, also delete it with `wrangler secret delete WAKER_SIGNING_KEY` (`wrangler deploy --secrets-file` does not delete omitted secrets).
+- **Set to `false` (explicitly off)**: set the GitHub Secret `WAKER_SIGNING_KEY` to `false` and redeploy and all automatic cleanup stops — even if `crons` is configured in `wrangler.toml`, `scheduled()` logs an "explicitly off" line and skips, and the callback endpoint returns `500 signing_key_missing`. It is a reserved value and case-sensitive: only lowercase `false` counts. Only the automatic trigger is switched off; manual cleanup from Admin → Others and `POST /api/admin/r2-cleanup` keeps working. **Remember to also disable the `monthly-r2-orphan-cleanup` job in the waker console**, otherwise it keeps calling back once a month and is bound to fail.
 
-Delete `WAKER_SIGNING_KEY` and redeploy to fall back to the built-in Cron; set it to `false` to turn automatic cleanup off. Every run appends one row to `{prefix}r2_cleanup_runs` in D1, and a real run that comes less than 20 days after the last successful one is skipped (with a skip row logged) so the two entries can never double-run.
+Every run appends one row to `{prefix}r2_cleanup_runs` in D1, and an automatic real run that comes less than 20 days after the last successful one is skipped (with a skip row logged) to prevent duplicate runs.
 
 To dry-run it first (admin session; there is no button in the UI):
 

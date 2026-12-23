@@ -193,7 +193,7 @@ describe("含画布块（excalidraw）的版本渲染", () => {
     }
     expect(restoreBody.contentHtml).toContain('data-type="excalidraw"')
     expect(restoreBody.contentMd).toContain(
-      `![架构设计图](https://ciki.oneboy.app/api/files/${previewKey})`
+      `![架构设计图](/api/files/${previewKey})`
     )
     expect(restoreBody.contentText).toContain("架构设计图")
 

@@ -53,12 +53,19 @@ export interface TrashRow {
 /** 恢复时重建 FTS 索引只需要这几个字段。 */
 export type RestoreRow = Pick<PageRow, "id" | "title" | "content_text">
 
-/** 递归子树 CTE（含根，不按删除状态过滤）。 */
+/** 递归树查询的最大深度上限，防异常环导致 SQLite 无限递归。 */
+const MAX_TREE_DEPTH = 100
+
+/** 递归子树 CTE（含根，不按删除状态过滤；内置深度与路径去重，防环死循环）。 */
 function subtreeCte(prefix: string): string {
-  return `WITH RECURSIVE sub(id) AS (
-    SELECT id FROM ${pagesTable(prefix)} WHERE id = ?
+  return `WITH RECURSIVE sub(id, depth, path) AS (
+    SELECT id, 0, ',' || id || ',' FROM ${pagesTable(prefix)} WHERE id = ?
     UNION ALL
-    SELECT p.id FROM ${pagesTable(prefix)} p JOIN sub ON p.parent_id = sub.id
+    SELECT p.id, sub.depth + 1, sub.path || p.id || ','
+      FROM ${pagesTable(prefix)} p
+      JOIN sub ON p.parent_id = sub.id
+     WHERE sub.depth < ${MAX_TREE_DEPTH}
+       AND instr(sub.path, ',' || p.id || ',') = 0
   )`
 }
 
@@ -109,17 +116,19 @@ export async function listAncestors(
   const table = pagesTable(prefix)
   const rows = await db
     .prepare(
-      `WITH RECURSIVE anc(id, title, parent_id, depth) AS (
-         SELECT id, title, parent_id, 0
+      `WITH RECURSIVE anc(id, title, parent_id, depth, path) AS (
+         SELECT id, title, parent_id, 0, ',' || id || ','
            FROM ${table}
           WHERE id = ? AND space_id = ? AND deleted_at IS NULL
          UNION ALL
-         SELECT p.id, p.title, p.parent_id, anc.depth + 1
+         SELECT p.id, p.title, p.parent_id, anc.depth + 1, anc.path || p.id || ','
            FROM anc
            JOIN ${table} p
              ON p.id = anc.parent_id
             AND p.space_id = ?
             AND p.deleted_at IS NULL
+          WHERE anc.depth < ${MAX_TREE_DEPTH}
+            AND instr(anc.path, ',' || p.id || ',') = 0
        )
        SELECT id, title
          FROM anc
@@ -314,7 +323,7 @@ export function updatePagePlacement(
 ): D1PreparedStatement {
   return db
     .prepare(
-      `UPDATE ${pagesTable(prefix)} SET space_id = ?, parent_id = ?, sort_order = ?, updated_at = ? WHERE id = ?`
+      `UPDATE ${pagesTable(prefix)} SET space_id = ?, parent_id = ?, sort_order = ?, updated_at = ? WHERE id = ? AND deleted_at IS NULL`
     )
     .bind(spaceId, parentId, sortOrder, updatedAt, id)
 }
@@ -477,11 +486,15 @@ export async function listTrashRoots(
       p.updated_at,
       p.deleted_at,
       (
-        WITH RECURSIVE sub(id) AS (
-          SELECT p.id
+        WITH RECURSIVE sub(id, depth, path) AS (
+          SELECT p.id, 0, ',' || p.id || ','
           UNION ALL
-          SELECT c.id FROM ${table} c JOIN sub ON c.parent_id = sub.id
+          SELECT c.id, sub.depth + 1, sub.path || c.id || ','
+            FROM ${table} c
+            JOIN sub ON c.parent_id = sub.id
            WHERE c.deleted_at = p.deleted_at
+             AND sub.depth < ${MAX_TREE_DEPTH}
+             AND instr(sub.path, ',' || c.id || ',') = 0
         )
         SELECT COUNT(*) - 1 FROM sub
       ) AS child_count

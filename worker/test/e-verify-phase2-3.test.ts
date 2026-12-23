@@ -1874,7 +1874,7 @@ describe("E 验证·写接口第五端点", () => {
         await bearer(env, token, "GET", `/api/read/pages/${page.id}`)
       ).json()) as { markdown: string }
     ).markdown
-    expect(markdown).toContain(`https://ciki.oneboy.app${uploaded.url}`)
+    expect(markdown).toContain(uploaded.url)
   })
 
   it("受范围限制的 write 令牌可上传，但引用建页到范围外空间仍 404 且零写入", async () => {

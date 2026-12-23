@@ -1,6 +1,12 @@
 import { describe, expect, it } from "vitest"
 import { SUPPORTED_THEME_STYLES } from "../src/core/theme-style"
-import { adminSession, initializedContext, request } from "./support/app"
+import {
+  adminSession,
+  initializedContext,
+  jsonRequest,
+  request,
+  userSession
+} from "./support/app"
 
 const PNG = new Uint8Array([
   0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 0x49,
@@ -817,5 +823,136 @@ describe("Embed 下发注入与高度自适应上报协议（规格 §1/§2/§5�
       expect(msgDocEl.getAttribute("data-theme")).toBe(style)
       expect(msgDocEl.classList.contains("dark")).toBe(true)
     }
+  })
+})
+
+describe("文件上传写权限与空间归属读权限校验", () => {
+  it("纯 viewer 无法上传图片或 embed (403)；editor 可上传 (201)", async () => {
+    const { env } = await initializedContext()
+    const admin = await adminSession(env)
+    const viewer = await userSession(env, admin, "viewer-only@example.com")
+    const editor = await userSession(env, admin, "editor-user@example.com")
+
+    const viewerMe = (await (
+      await jsonRequest(env, "GET", "/api/me", undefined, viewer)
+    ).json()) as { id: number }
+    const editorMe = (await (
+      await jsonRequest(env, "GET", "/api/me", undefined, editor)
+    ).json()) as { id: number }
+
+    // 建新空间并把 viewer 设为只读、editor 设为可写；同时把 viewer 从默认空间移除（或默认空间只给 viewer）
+    const spaces = (await (
+      await jsonRequest(env, "GET", "/api/spaces", undefined, admin)
+    ).json()) as Array<{ id: number; isDefault: boolean }>
+    const defaultSpaceId = spaces.find((s) => s.isDefault)!.id
+
+    await jsonRequest(
+      env,
+      "PUT",
+      `/api/spaces/${defaultSpaceId}/members/${viewerMe.id}`,
+      { role: "viewer" },
+      admin
+    )
+    await jsonRequest(
+      env,
+      "PUT",
+      `/api/spaces/${defaultSpaceId}/members/${editorMe.id}`,
+      { role: "editor" },
+      admin
+    )
+
+    const viewerImg = await upload(env, viewer, formWith(PNG, "image/png"))
+    expect(viewerImg.status).toBe(403)
+
+    const embedForm = new FormData()
+    embedForm.append(
+      "file",
+      new File([new TextEncoder().encode("<html></html>")], "a.html", {
+        type: "text/html"
+      })
+    )
+    const viewerEmbed = await request(env, "/api/files/embeds", {
+      method: "POST",
+      headers: { cookie: viewer },
+      body: embedForm
+    })
+    expect(viewerEmbed.status).toBe(403)
+
+    const editorImg = await upload(env, editor, formWith(PNG, "image/png"))
+    expect(editorImg.status).toBe(201)
+  })
+
+  it("非成员无法读取私密空间页面图片 (404)，加入空间后可读 (200)；头像所有登录用户可读", async () => {
+    const { env, r2 } = await initializedContext()
+    const admin = await adminSession(env)
+    const outsider = await userSession(env, admin, "outsider-file@example.com")
+    const outsiderMe = (await (
+      await jsonRequest(env, "GET", "/api/me", undefined, outsider)
+    ).json()) as { id: number }
+
+    // 创建私密空间（仅 admin 在内）
+    const spaceRes = await jsonRequest(
+      env,
+      "POST",
+      "/api/spaces",
+      { name: "私密文件空间" },
+      admin
+    )
+    expect(spaceRes.status).toBe(201)
+    const privateSpace = (await spaceRes.json()) as { id: number }
+
+    // admin 上传图片并嵌入私密空间页面
+    const up = await upload(env, admin, formWith(PNG, "image/png"))
+    expect(up.status).toBe(201)
+    const { key } = (await up.json()) as { key: string }
+
+    const pageRes = await jsonRequest(
+      env,
+      "POST",
+      "/api/pages",
+      {
+        title: "私密图页",
+        spaceId: privateSpace.id,
+        parentId: null,
+        contentJson: JSON.stringify({
+          type: "doc",
+          content: [{ type: "image", attrs: { src: `/api/files/${key}` } }]
+        }),
+        contentHtml: `<img src="/api/files/${key}">`,
+        contentText: ""
+      },
+      admin
+    )
+    expect(pageRes.status).toBe(201)
+
+    // 非成员读私密图片 → 404
+    const denied = await request(env, `/api/files/${key}`, {
+      headers: { cookie: outsider }
+    })
+    expect(denied.status).toBe(404)
+
+    // 加入该空间（viewer）后即可读 → 200
+    await jsonRequest(
+      env,
+      "POST",
+      `/api/spaces/${privateSpace.id}/members`,
+      { userId: outsiderMe.id, role: "viewer" },
+      admin
+    )
+    const allowed = await request(env, `/api/files/${key}`, {
+      headers: { cookie: outsider }
+    })
+    expect(allowed.status).toBe(200)
+
+    // 头像对所有登录用户仍可读
+    const avatarKey = "avatars/11111111-2222-4333-8444-555555555555.png"
+    await r2.put(avatarKey, PNG, {
+      httpMetadata: { contentType: "image/png" },
+      customMetadata: { category: "avatars", uploaderId: "1" }
+    })
+    const avatarRead = await request(env, `/api/files/${avatarKey}`, {
+      headers: { cookie: outsider }
+    })
+    expect(avatarRead.status).toBe(200)
   })
 })

@@ -59,10 +59,16 @@ let editorModulePromise: Promise<EditorModule> | null = null
 function loadEditorModule(): Promise<EditorModule> {
   if (cachedEditorModule) return Promise.resolve(cachedEditorModule)
   if (!editorModulePromise) {
-    editorModulePromise = import("@/editor/Editor").then((module) => {
-      cachedEditorModule = module
-      return module
-    })
+    editorModulePromise = import("@/editor/Editor")
+      .then((module) => {
+        cachedEditorModule = module
+        return module
+      })
+      .catch((err) => {
+        // 失败时清掉缓存的 rejected Promise，允许后续重试重新拉取编辑器 chunk
+        editorModulePromise = null
+        throw err
+      })
   }
   return editorModulePromise
 }
@@ -686,6 +692,7 @@ export function PageEdit() {
   const [editorMod, setEditorMod] = useState<EditorModule | null>(
     () => cachedEditorModule
   )
+  const [editorLoadError, setEditorLoadError] = useState("")
   const [page, setPage] = useState<PageContentDetail | null>(null)
   const [loading, setLoading] = useState(true)
   const [loadError, setLoadError] = useState("")
@@ -698,16 +705,22 @@ export function PageEdit() {
 
   useEffect(() => () => clearEditHandoff(), [])
 
+  // biome-ignore lint/correctness/useExhaustiveDependencies: reloadToken 触发重试重新拉取编辑器 chunk
   useEffect(() => {
     if (editorMod) return
     let alive = true
-    void loadEditorModule().then((mod) => {
-      if (alive) setEditorMod(mod)
-    })
+    setEditorLoadError("")
+    void loadEditorModule()
+      .then((mod) => {
+        if (alive) setEditorMod(mod)
+      })
+      .catch((error) => {
+        if (alive) setEditorLoadError(describeApiError(error))
+      })
     return () => {
       alive = false
     }
-  }, [editorMod])
+  }, [editorMod, reloadToken])
 
   const consumeHighlight = useCallback(() => {
     const active = fromReadHighlightRef.current
@@ -776,12 +789,15 @@ export function PageEdit() {
     )
   }
 
-  // 加载失败：给重试入口，绝不渲染一个空编辑器
-  if (!loading && (!page || pageId === null || page.id !== pageId)) {
+  // 加载失败（正文或编辑器 chunk 加载失败）：给重试入口，绝不渲染一个空编辑器或永久卡死
+  if (
+    (!loading && (!page || pageId === null || page.id !== pageId)) ||
+    (!editorMod && Boolean(editorLoadError))
+  ) {
     return (
       <div className="rounded-xl border border-dashed border-border px-6 py-10 text-center">
         <p role="alert" className="text-sm text-destructive">
-          {loadError || t("page.loadFailed")}
+          {editorLoadError || loadError || t("page.loadFailed")}
         </p>
         <p className="mt-1 text-xs text-muted-foreground">
           {t("page.edit.loadGuard")}

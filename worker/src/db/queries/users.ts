@@ -439,6 +439,22 @@ export async function listAgentsByOwner(
   return rows.results
 }
 
+/** 停用指定人类用户名下的全部 Agent 账号（随 owner 停用/拒绝联动）。 */
+export async function deactivateAgentsByOwner(
+  db: D1Database,
+  prefix: string,
+  ownerUserId: number
+): Promise<void> {
+  await db
+    .prepare(
+      `UPDATE ${usersTable(prefix)}
+          SET is_active = 0, updated_at = ?
+        WHERE kind = 'agent' AND owner_user_id = ? AND is_active != 0`
+    )
+    .bind(new Date().toISOString(), ownerUserId)
+    .run()
+}
+
 export async function findAgentByOwner(
   db: D1Database,
   prefix: string,

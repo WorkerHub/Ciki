@@ -19,13 +19,13 @@ import type { Node as ProseMirrorNode } from "@tiptap/pm/model"
 import { parseTiptapDoc } from "./tiptap-html"
 
 /**
- * 图片绝对地址的站点前缀（规格：图片写「本站完整 URL + 现行 /api/files/... 路径」）。
- *
- * 取固定常量而不是请求的 origin：保存、迁移回填、按需生成三条路径里只有保存有请求，
- * 按 origin 生成会让同一页在不同入口产出不同的库值，回填与直读也对不上。站点只有
- * 这一个对外地址，规格也点名了它。
+ * 站内文件相对路径前缀：不再硬编码任何站点域名，自托管与导出下载统一按相对路径口径处理。
  */
-export const CIKI_MD_ORIGIN = "https://ciki.oneboy.app"
+export const SITE_FILE_PATH_PREFIX = "/api/files/"
+
+/** 表格合并单元格单边上限与单表总网格上限，防止畸形 TipTap JSON 触发 OOM / CPU DoS。 */
+const MAX_TABLE_SPAN = 100
+const MAX_TABLE_CELLS = 20_000
 
 /**
  * embed 块的 MD 链接文案前缀（规格「Embed 内容块」§8）：`[HTML 动画：<name>](…)`。
@@ -103,9 +103,7 @@ function imageSrc(node: ProseMirrorNode): string {
       ? node.attrs.originalSrc.trim()
       : ""
   // 未转存的外链图只有 data-original-src（粘贴/导入时的占位），它是这张图唯一的地址。
-  const raw = src || original
-  if (!raw) return ""
-  return raw.startsWith("/") ? `${CIKI_MD_ORIGIN}${raw}` : raw
+  return src || original
 }
 
 function renderImage(node: ProseMirrorNode): string {
@@ -124,10 +122,9 @@ function excalidrawSrc(node: ProseMirrorNode): string {
   if (previewKey.startsWith("http://") || previewKey.startsWith("https://")) {
     return previewKey
   }
-  const path = previewKey.startsWith("/")
+  return previewKey.startsWith("/")
     ? previewKey
-    : `/api/files/${previewKey}`
-  return `${CIKI_MD_ORIGIN}${path}`
+    : `${SITE_FILE_PATH_PREFIX}${previewKey}`
 }
 
 function renderExcalidraw(node: ProseMirrorNode): string {
@@ -143,8 +140,7 @@ function htmlEmbedSrc(node: ProseMirrorNode): string {
   const key = typeof node.attrs.key === "string" ? node.attrs.key.trim() : ""
   if (!key) return ""
   if (key.startsWith("http://") || key.startsWith("https://")) return key
-  const path = key.startsWith("/") ? key : `/api/files/${key}`
-  return `${CIKI_MD_ORIGIN}${path}`
+  return key.startsWith("/") ? key : `${SITE_FILE_PATH_PREFIX}${key}`
 }
 
 function renderHtmlEmbed(node: ProseMirrorNode): string {
@@ -231,31 +227,40 @@ function renderTable(node: ProseMirrorNode): string {
   const grid: string[][] = []
   const occupied: boolean[][] = []
   let columns = 0
+  let totalAllocatedCells = 0
 
-  rows.forEach((row, rowIndex) => {
+  for (let rowIndex = 0; rowIndex < rows.length; rowIndex += 1) {
+    if (totalAllocatedCells >= MAX_TABLE_CELLS) break
+    const row = rows[rowIndex]
     grid[rowIndex] ??= []
     occupied[rowIndex] ??= []
     let column = 0
     row.forEach((cell) => {
+      if (totalAllocatedCells >= MAX_TABLE_CELLS) return
       while (occupied[rowIndex][column]) column += 1
-      const colspan = Math.max(1, Number(cell.attrs.colspan) || 1)
-      const rowspan = Math.max(1, Number(cell.attrs.rowspan) || 1)
+      const rawColspan = Math.floor(Number(cell.attrs.colspan) || 1)
+      const rawRowspan = Math.floor(Number(cell.attrs.rowspan) || 1)
+      const colspan = Math.min(MAX_TABLE_SPAN, Math.max(1, rawColspan))
+      const rowspan = Math.min(MAX_TABLE_SPAN, Math.max(1, rawRowspan))
+      const cellText = renderCellText(cell)
       for (let r = 0; r < rowspan; r += 1) {
+        if (totalAllocatedCells >= MAX_TABLE_CELLS) break
         const target = rowIndex + r
         grid[target] ??= []
         occupied[target] ??= []
         for (let c = 0; c < colspan; c += 1) {
+          if (totalAllocatedCells >= MAX_TABLE_CELLS) break
           occupied[target][column + c] = true
           if (grid[target][column + c] === undefined) {
-            grid[target][column + c] =
-              r === 0 && c === 0 ? renderCellText(cell) : ""
+            grid[target][column + c] = r === 0 && c === 0 ? cellText : ""
+            totalAllocatedCells += 1
           }
         }
       }
       column += colspan
     })
     columns = Math.max(columns, occupied[rowIndex].length)
-  })
+  }
 
   if (columns === 0) return ""
   const square = grid.map((row) => {

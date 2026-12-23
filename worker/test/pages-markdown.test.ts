@@ -137,7 +137,7 @@ const RICH_MD = [
   "| --- |",
   "| 值 |",
   "",
-  "![图](https://ciki.oneboy.app/api/files/pages/x.png)"
+  "![图](/api/files/pages/x.png)"
 ].join("\n")
 
 async function createRichPage(

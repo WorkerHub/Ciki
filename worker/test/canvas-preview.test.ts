@@ -526,9 +526,9 @@ describe("POST /api/pages/:id/canvas-preview 端点", () => {
       `src="/api/files/${VALID_PREVIEW_KEY}"`
     )
 
-    // content_md 包含完整站点预览图链接
+    // content_md 包含站点相对预览图链接
     expect(rowAfter.content_md).toContain(
-      `![架构全景图](https://ciki.oneboy.app/api/files/${VALID_PREVIEW_KEY})`
+      `![架构全景图](/api/files/${VALID_PREVIEW_KEY})`
     )
 
     // 幂等性验证：二次调用返回 already_filled，无任何写入

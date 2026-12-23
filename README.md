@@ -52,7 +52,7 @@ Ciki 是团队内部使用的 wiki：页面按空间与树形层级组织，支�
 - **后端**: Cloudflare Workers + Hono（TypeScript），D1（SQLite）+ FTS5 全文检索
 - **前端**: React 19 + Vite + TypeScript，Tailwind CSS v4，shadcn/ui（Nova 风格）+ Kumo + Radix UI
 - **编辑器**: TipTap 3（StarterKit / CodeBlockLowlight / Table / TaskList / Image / Link / Underline）
-- **存储**: D1 存页面、版本与用户数据，R2 存图片，Worker 同时托管前端静态资源
+- **存储**: D1 存页面元数据、版本索引与用户数据，两个 R2 桶分别存图片/附件（`ciki-assets`）与页面/版本正文（`ciki-content`），Worker 同时托管前端静态资源
 - **交互基础**: react-resizable-panels（分栏）、dnd-kit（页面树拖拽）、Zustand（状态）、Lucide（图标）、Motion（动效）
 - **工程与部署**: pnpm monorepo，GitHub Actions + Wrangler
 - **接口契约**: 见 [`docs/api-contract.md`](docs/api-contract.md)
@@ -98,14 +98,15 @@ fork 出来的仓库，工作流默认是关着的，先启用：
 
 **Secrets**（切到 Secrets 标签页 → New repository secret，逐个添加）
 
-| Secret                  | 用途                                                                                                                                                                                                                                           |
-| ----------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `CLOUDFLARE_API_TOKEN`  | Cloudflare API Token。可用「Edit Cloudflare Workers」模板，并确认权限里有 Workers Scripts 编辑、D1 编辑与 R2 编辑（缺哪个补哪个）。部署与 Worker 运行时共用这一把：Worker 调 D1 REST API 读取库体积也用它，因此需含 D1 读（「D1 编辑」已包含） |
-| `CLOUDFLARE_ACCOUNT_ID` | Cloudflare 账户 ID（控制台首页右侧可复制）                                                                                                                                                                                                     |
-| `D1_DATABASE_ID`        | 上一步记下的 D1 Database ID                                                                                                                                                                                                                    |
-| `ENCRYPTION_KEY`        | TOTP 密钥的 AES-GCM 加密钥，32 字节，base64（44 字符）或 hex（64 字符）均可。生成后先在密码管理器留底；部署后不要更换，否则已绑定的两步验证会全部失效，需要重新绑定                                                                            |
-| `SETUP_SECRET`          | 初始化数据库用的令牌，任意随机字符串（例如 32 位 hex）                                                                                                                                                                                         |
-| `WAKER_SIGNING_KEY`     | **可选**。不配 → Worker 内置 Cron 每月自动清理 R2 孤儿对象；配 waker 建项目时给的 key → 改由 waker 回调触发；配 `false` → 关闭自动清理。只写进 GitHub Secrets、不要进仓库                                                                      |
+| Secret                  | 用途                                                                                                                                                                                                                                                                                              |
+| ----------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `CLOUDFLARE_API_TOKEN`  | Cloudflare API Token。可用「Edit Cloudflare Workers」模板，并确认权限里有 Workers Scripts 编辑、D1 编辑与 R2 编辑（缺哪个补哪个）。若未另配 `D1_READ_API_TOKEN`，Worker 运行时调 D1 REST API 读取库体积也会复用这一把                                                                             |
+| `D1_READ_API_TOKEN`     | **可选（推荐，最小权限）**。仅含 `Account > D1 > Read` 权限的只读 Token。配置后，部署脚本仅把这把只读令牌上传给 Worker 运行时用于取库体积，不再把具备编辑权限的 `CLOUDFLARE_API_TOKEN` 暴露到运行时                                                                                               |
+| `CLOUDFLARE_ACCOUNT_ID` | Cloudflare 账户 ID（控制台首页右侧可复制）                                                                                                                                                                                                                                                        |
+| `D1_DATABASE_ID`        | 上一步记下的 D1 Database ID                                                                                                                                                                                                                                                                       |
+| `ENCRYPTION_KEY`        | 敏感字段（TOTP 密钥、SMTP 密码、Resend API Key）的 AES-GCM 加密钥，32 字节，base64（44 字符）或 hex（64 字符）均可。生成后先在密码管理器留底；部署后不要更换，否则已绑定的两步验证与邮件密钥会全部失效，需要重新配置                                                                              |
+| `SETUP_SECRET`          | 初始化数据库用的令牌，任意随机字符串（例如 32 位 hex）                                                                                                                                                                                                                                            |
+| `WAKER_SIGNING_KEY`     | **可选**。仓库默认 `worker/wrangler.toml` 中 `crons = []`（月度自动清理默认仅走 waker）：配 waker 建项目时给的 key → 由 waker 回调驱动；不配或配 `false` → 不自动触发（管理员手动清理仍可用）。如需改走内置 Cron，须同时在 `worker/wrangler.toml` 恢复 `crons`。只写进 GitHub Secrets、不要进仓库 |
 
 **Variables**（切到 Variables 标签页 → New repository variable）
 
@@ -130,22 +131,20 @@ Array.from(crypto.getRandomValues(new Uint8Array(32)), (b) =>
 
 `SETUP_SECRET` 只要求随机，两条结果都能用。习惯命令行的，`openssl rand -base64 32` 与 `openssl rand -hex 16` 等价。
 
-以上 5 个必需 Secret（外加可选的 `WAKER_SIGNING_KEY`）与 2 个 Variable 就是部署需要的全部配置：`deploy.yml` 只引用这些名字。缺任何必需项，或值仍是模板里的 `*_PLACEHOLDER` / `replace-with-*`，或 `ENCRYPTION_KEY` 不是 32 字节，部署都会在上传前中止并点名，不会用空值或占位值顶替；`WAKER_SIGNING_KEY` 留空只表示「走内置 Cron」，不会让部署失败。
+以上 5 个必需 Secret（外加可选的 `D1_READ_API_TOKEN`、`WAKER_SIGNING_KEY`）与 2 个 Variable 就是部署需要的全部配置：`deploy.yml` 只引用这些名字。缺任何必需项，或值仍是模板里的 `*_PLACEHOLDER` / `replace-with-*`，或 `ENCRYPTION_KEY` 不是 32 字节，部署都会在上传前中止并点名，不会用空值或占位值顶替；`WAKER_SIGNING_KEY` 留空表示不启用 waker 回调，不会让部署失败。
 
-### 4. 部署
+### 4. 部署与自动迁移
 
 到 **Actions → Deploy → Run workflow** 手动触发部署。
 
-部署工作流按顺序做四件事：构建前端 → 解析 secrets 与 `wrangler.toml` 占位符 → 补建 R2 bucket → `wrangler deploy`。表结构不在这一步创建，接着做初始化。
+部署工作流按顺序做五件事：构建前端 → 解析 secrets 与 `wrangler.toml` 占位符 → 补建 R2 bucket → `wrangler deploy` → 调用 `POST /api/setup` 自动执行增量迁移并做双段版本自证（若原 `workers.dev` 路由是关闭状态，迁移结束后会自动恢复关闭）。已执行的迁移会幂等跳过（显示为 `skipped`）。
 
-### 5. 初始化数据库
+### 5. 手动初始化数据库（可选 / 首次指定默认空间语言）
 
-部署成功只代表 Worker 上线，表还没有建。用浏览器打开站点：未初始化时会自动跳转到 `/setup` 初始化页。
+通过 GitHub Actions 部署时，上一步流水线已经自动完成建表与迁移；如果你是手动执行 `wrangler deploy`、或希望首次初始化时指定默认空间名称语言，可以通过以下任一方式调用初始化：
 
-1. 填入 `SETUP_SECRET`（只放在请求头 `X-Setup-Secret`，不会进 URL）。
-2. 提交后接口只跑迁移，页面会显示生效的表前缀与已执行的迁移列表，核对前缀与预期一致。
-
-**可选**（需要本地终端）：习惯命令行的话，也可以在本机用 curl 完成同一步，输入不回显、不进命令历史：
+- 浏览器打开未初始化站点自动跳转的 `/setup` 页，填入 `SETUP_SECRET`（只放在请求头 `X-Setup-Secret`，不会进 URL）提交。
+- 或在本机终端用 curl 执行（输入不回显、不进命令历史）：
 
 ```bash
 read -rs SETUP_SECRET
@@ -154,9 +153,7 @@ curl -X POST https://<你的站点域名>/api/setup -H "X-Setup-Secret: $SETUP_S
 unset SETUP_SECRET
 ```
 
-可选的 `language` 决定新库播种的默认空间名：`zh` → 「默认空间」，`en` → `Default Space`。不传时服务端先看 `Accept-Language` 首个标签（只有 `en` 开头才算英文），再回退 `zh`；浏览器的初始化页会自动带上当前界面语言。只对全新库生效，已有的空间名永不被改。
-
-部署流水线在 Worker 部署完成后自动执行数据库升级并双段自证版本（调用 `POST /api/setup` 补跑增量迁移并校验账本）。已执行的迁移幂等跳过（显示为 `skipped`）；系统管理界面与初始化页不提供手动升级按钮，界面不提供删表 / 清库入口。
+可选的 `language` 决定新库播种的默认空间名：`zh` → 「默认空间」，`en` → `Default Space`。不传时服务端先看 `Accept-Language` 首个标签（只有 `en` 开头才算英文），再回退 `zh`；浏览器的初始化页会自动带上当前界面语言。只对全新库生效，已有的空间名永不被改。系统管理界面与初始化页不提供手动升级、删表或清库入口。
 
 ### 6. 注册管理员
 
@@ -221,7 +218,7 @@ web/src/pages/         阅读/编辑/搜索/回收站/设置/关于/系统管理
 - 鉴权分三套，各走各的：网页端与管理接口（`/api/me/*` 等）用会话 Cookie（`ciki_session`，HttpOnly / Secure / SameSite=Strict，7 天滑动续期）；`/api/read/*` 与 `/api/write/*` 用 API Token（`Authorization: Bearer`）；`/api/import/*` 用浏览器插件凭证（同为 `Authorization: Bearer`）。三套凭证互不通用，公开端点不需要凭证。
 - 导入接口 `/api/import/*` 只认 `Authorization: Bearer <浏览器插件凭证>`，不接受会话 Cookie。Ciki助手用它查可写空间与父页、检查同名页、上传图片和写页面；凭证在设置页「浏览器插件」卡生成，可建多份、逐个吊销，明文只显示一次。
 - 读写接口 `/api/read/*`（空间列表、页面树、全文搜索、取单页）与 `/api/write/*`（建页、改页、移动、软删、图片上传）只认 API Token：读接口收只读与读写两种，写接口只收读写。Token 在设置页「API Token」卡创建：类型选只读 / 读写（创建后固定）、可建多支、可按 Token 设空间范围（可见范围 = 成员权限 ∩ Token 范围，只能收窄）、可逐个吊销；库内只存哈希，明文只显示一次。请求体与错误码见契约文档。
-- 图片经 `/api/files/:key` 读取，必须带登录会话，不提供公开直链。
+- 图片经 `/api/files/:key` 读取，必须带登录会话并校验空间归属/上传者权限（头像除外），不提供公开直链。
 
 ## 许可证
 
@@ -252,10 +249,9 @@ R2 里的孤儿对象每月自动清理一轮，**图片桶与内容桶各跑一
 
 第一次启用内容 GC 前，管理员可以在「系统管理 → 其他」先跑一次 dry run（`POST /api/admin/r2-cleanup`，`{"kind":"content","dryRun":true}`）：响应里的 `prunable` / `prunableBytes` 是「会被删的对象数与字节数」，`deleted` 只是本轮受 200 上限约束的将删数；确认数量符合预期（例如迁移中途失败留下的孤儿）再实跑。
 
-触发方式只有一个开关——GitHub Secret `WAKER_SIGNING_KEY` 的取值（三态）：
+仓库默认的 `worker/wrangler.toml` 将 `[triggers] crons = []` 置空（**默认仅走 waker 回调驱动月度自动清理**），并由 GitHub Secret `WAKER_SIGNING_KEY` 控制三态：
 
-- **没配（默认）**：走 Worker 内置 Cron Trigger，`worker/wrangler.toml` 里是 `0 17 1 * *`（UTC）。Cloudflare Cron 只按 UTC 解释，而「`Asia/Shanghai` 时区每月 1 日凌晨」落在 UTC 上个月最后一天、5 字段 cron 表达不了，所以取 UTC 每月 1 日 17:00 = **`Asia/Shanghai` 每月 2 日 01:00**（凌晨低峰、每月一次）。waker 触发口此时 fail closed（回 `500 signing_key_missing`）。
-- **配了**：由 waker 平台回调驱动，内置 Cron 的 `scheduled()` 检测到已配真 key 会自行让路（`[triggers]` 配置保留，靠取值让路）。在 waker 管理面一次性静态注册一项：
+- **配了真 key（推荐）**：由 waker 平台回调驱动，内置 Cron 的 `scheduled()` 检测到已配真 key 会自行让路。在 waker 管理面一次性静态注册一项：
 
 | 项       | 值                                         |
 | -------- | ------------------------------------------ |
@@ -264,9 +260,10 @@ R2 里的孤儿对象每月自动清理一轮，**图片桶与内容桶各跑一
 | cron     | `0 1 1 * *`                                |
 | 时区     | `Asia/Shanghai`（= 每月 1 日 01:00，低峰） |
 
-- **设为 `false`（显式关闭）**：把 GitHub Secret `WAKER_SIGNING_KEY` 的值改成 `false` 并重新部署，自动清理整体停掉——内置 Cron 与 waker 回调都不再跑（`scheduled()` 只记一条「显式关闭」日志就跳过，回调口回 `500 signing_key_missing`）。这是保留值、大小写敏感，只认小写 `false`；关的只是自动触发，「系统管理 → 其他」的手动清理与 `POST /api/admin/r2-cleanup` 照旧可用。**记得同时去 waker 管理面停掉 `monthly-r2-orphan-cleanup` 任务**，否则每月会收到一次注定失败的回调。
+- **没配（默认）**：因为 `worker/wrangler.toml` 默认 `crons = []`，不配 `WAKER_SIGNING_KEY` 时不会自动触发清理（waker 回调口也会 fail closed 回 `500 signing_key_missing`），仅保留管理员手动清理。如需改用 Worker 原生 Cron，请在 `worker/wrangler.toml` 中把 `crons` 改为 `["0 17 1 * *"]`（UTC 每月 1 日 17:00 = `Asia/Shanghai` 每月 2 日 01:00）再部署；如果之前已上传过 `WAKER_SIGNING_KEY`，还须执行 `wrangler secret delete WAKER_SIGNING_KEY`（`wrangler deploy --secrets-file` 不会删除缺席的旧 secret）。
+- **设为 `false`（显式关闭）**：把 GitHub Secret `WAKER_SIGNING_KEY` 的值改成 `false` 并重新部署，自动清理整体停掉——即使在 `wrangler.toml` 配置了 `crons`，`scheduled()` 也会记一条「显式关闭」日志后跳过，回调口同样回 `500 signing_key_missing`。这是保留值、大小写敏感，只认小写 `false`；关的只是自动触发，「系统管理 → 其他」的手动清理与 `POST /api/admin/r2-cleanup` 照旧可用。**记得同时去 waker 管理面停掉 `monthly-r2-orphan-cleanup` 任务**，否则每月会收到一次注定失败的回调。
 
-删掉 `WAKER_SIGNING_KEY` 重新部署即回到内置 Cron，改成 `false` 则是关闭自动清理。每轮结束都会往 D1 的 `{prefix}r2_cleanup_runs` 写一行日志；距上次真实成功运行不足 20 天的触发会被跳过（并记一行跳过日志），避免两个入口双跑。
+每轮结束都会往 D1 的 `{prefix}r2_cleanup_runs` 写一行日志；距上次真实成功运行不足 20 天的自动触发会被跳过（并记一行跳过日志），避免重复运行。
 
 验收可以只算不删（管理员会话，没有页面按钮）：
 

@@ -34,12 +34,17 @@ export class MemoryR2 {
 
   async put(
     key: string,
-    value: Uint8Array | ArrayBuffer | string,
+    value: Uint8Array | ArrayBuffer | string | ReadableStream<Uint8Array>,
     options?: {
       httpMetadata?: { contentType?: string }
       customMetadata?: Record<string, string>
     }
   ): Promise<void> {
+    if (value instanceof ReadableStream) {
+      const buf = await new Response(value).arrayBuffer()
+      this.setEntry(key, new Uint8Array(buf), new Date(), options)
+      return
+    }
     this.setEntry(key, value, new Date(), options)
   }
 
@@ -145,10 +150,15 @@ export class MemoryR2 {
     }
   }
 
-  async delete(key: string): Promise<void> {
-    if (this.failDeleteKeys.has(key)) {
-      throw new Error(`R2 delete failed for ${key}`)
+  async delete(keys: string | string[]): Promise<void> {
+    const list = Array.isArray(keys) ? keys : [keys]
+    for (const key of list) {
+      if (this.failDeleteKeys.has(key)) {
+        throw new Error(`R2 delete failed for ${key}`)
+      }
     }
-    this.store.delete(key)
+    for (const key of list) {
+      this.store.delete(key)
+    }
   }
 }

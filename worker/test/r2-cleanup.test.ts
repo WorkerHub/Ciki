@@ -1376,4 +1376,38 @@ describe("图片桶扫描缓存与上限语义（schema_v15）", () => {
     expect(set2).toEqual(set1)
     expect(getSpy).toHaveBeenCalledTimes(0)
   })
+
+  it("TOCTOU 竞态防护：扫描期间被重新引用的旧对象在二次复查后不被误删", async () => {
+    const { env, db, r2 } = await initializedContext()
+    const oldDate = new Date(Date.now() - 40 * 24 * 60 * 60 * 1000)
+    const reRefKey = `pages/${UUID(99)}`
+    await r2.putWithUploaded(reRefKey, new Uint8Array([1, 2, 3]), oldDate)
+
+    // 模拟在 bucket.list 扫描结束后、实际删除前，页面突然重新引用了 reRefKey
+    const origList = r2.list.bind(r2)
+    let injected = false
+    vi.spyOn(r2, "list").mockImplementation(async (opts) => {
+      const result = await origList(opts)
+      if (!injected) {
+        injected = true
+        db.db
+          .prepare(
+            `INSERT INTO ciki_pages
+              (id, space_id, parent_id, title, content_hash, content_html, content_md, content_text, sort_order, created_by, updated_by, created_at, updated_at)
+             VALUES (9999, 1, NULL, 'race-page', 'hash-race', ?, '', '', 0, 1, 1, '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z')`
+          )
+          .run(`<img src="/api/files/${reRefKey}">`)
+      }
+      return result
+    })
+
+    const res = await runR2Cleanup(env, {
+      trigger: "manual",
+      dryRun: false,
+      rerunGuard: "bypass"
+    })
+    expect(res.status).toBe("ok")
+    expect(res.deleted).toBe(0)
+    expect(r2.store.has(reRefKey)).toBe(true)
+  })
 })

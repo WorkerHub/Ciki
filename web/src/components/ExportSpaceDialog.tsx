@@ -17,6 +17,7 @@ import type { ExportProgress } from "@/lib/space-archive/types"
 export interface ExportSpaceDialogProps {
   spaceId: number | null
   spaceName: string
+  spaceSlug?: string
   open: boolean
   onOpenChange: (open: boolean) => void
 }
@@ -24,6 +25,7 @@ export interface ExportSpaceDialogProps {
 export function ExportSpaceDialog({
   spaceId,
   spaceName,
+  spaceSlug,
   open,
   onOpenChange
 }: ExportSpaceDialogProps) {
@@ -88,7 +90,8 @@ export function ExportSpaceDialog({
     try {
       const result = await exportSpaceArchive(spaceId, {
         signal: controller.signal,
-        onProgress: (p) => setProgress(p)
+        onProgress: (p) => setProgress(p),
+        suggestedFilename: spaceSlug ? `${spaceSlug}-export.zip` : undefined
       })
       setExportedFilename(result.filename)
       setWarnings(result.manifest.warnings || [])

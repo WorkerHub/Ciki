@@ -1747,8 +1747,8 @@ SpaceCandidate = { userId, username, email, isAgent, ownerName }
 
 阅读页「下载 .md」的服务端入口：按页面 MD 里有没有**站内图或 htmlEmbed 动画**自动分流，含站内图或 embed 动画的页面下 zip 包（入口与按钮文案不变）。权限与 `GET /api/pages/:id` 同一口径：非成员、页面不存在、已软删一律 404；走 `/api/pages` 的会话中间件，只读令牌与导入令牌都进不来。
 
-- **站内图**（分流依据）= MD 里形如 `![alt](https://ciki.oneboy.app/api/files/<key>)` 的图片引用，且 `<key>` 满足 `/api/files` 的 key 形状（`pages|imports|avatars/<uuid>.<ext>` 或存量平铺 `<uuid>.<ext>`）。站外图、形状不合规的本站地址（`svg`、非 UUID 等）都不算。
-- **站内 embed**（分流依据）= MD 里形如 `[HTML 动画：<name>](https://ciki.oneboy.app/api/files/<key>)` 的链接引用，且 `<key>` 满足 `embeds/<uuid>.html`。
+- **站内图**（分流依据）= MD 里形如 `![alt](/api/files/<key>)` 的图片引用，且 `<key>` 满足 `/api/files` 的 key 形状（`pages|imports|avatars/<uuid>.<ext>` 或存量平铺 `<uuid>.<ext>`）。站外图、形状不合规的本站地址（`svg`、非 UUID 等）都不算。
+- **站内 embed**（分流依据）= MD 里形如 `[HTML 动画：<name>](/api/files/<key>)` 的链接引用，且 `<key>` 满足 `embeds/<uuid>.html`。
 - **产物口径**：文件名主名沿用一期 `markdownFilename` 的规则（丢控制字符 → `[\\/:*?"<>|]` 换 `-` → 连续 `-` 折成一个 → 去首尾 `-` / `.` / 空白 → 空则「未命名页面」），中文原样由 `filename*` 承载；`filename` 给 ASCII 兜底（非 ASCII 字符换 `-` 后折叠，折叠后为空用 `page`）。
 - 正文取值与只读接口一致：库里有 `content_md` 就用，没有就按需现生成。
 
@@ -2453,7 +2453,7 @@ Confluence 插件用的入口：插件在设置页的「浏览器插件」卡里
 - 标题→`#` 级别对应；段落、粗/斜/删除线、行内代码、链接按 GFM 常规；有序列表保留起始序号，嵌套列表每层缩进 2 空格；任务列表→`- [ ]` / `- [x]`。
 - 代码块→带语言标注的围栏（内容里有反引号时自动加长围栏）；引用块→`>`（信息面板在粘贴/导入时已降级为引用块）；分割线→`---`；硬换行→行尾两空格。
 - 表格→GFM 管道表：合并单元格降级——内容只留锚点格、被覆盖格留空，行列按网格展开并补空；表头取原表头行，原表无表头则第一行升为表头位；单元格里的 `|` 转义为 `\|`。
-- 图片→`![alt](绝对地址)`：本站路径（`/api/files/...`）补全为 `https://ciki.oneboy.app` + 路径；已是绝对地址或 `data:` 原样保留；只有 `data-original-src` 的未转存占位图用它。
+- 图片→`![alt](地址)`：本站路径（`/api/files/...`）保持相对路径原样输出；已是绝对地址或 `data:` 原样保留；只有 `data-original-src` 的未转存占位图用它。
 - 颜色/高亮→丢弃只留文字；下划线→降为纯文字；未知节点降级为它的文字内容。
 - 派生**永不报错**：JSON 无法解析或不合当前 schema 时退回已消毒的纯文本（`content_text`）。
 - `content_md` 不参与无改动保存的判等（判等只看正文：正文哈希 + `content_html` + `content_text` 三项；标题变化只原地改标题与索引，不计入版本增长）；历史版本不存 MD。

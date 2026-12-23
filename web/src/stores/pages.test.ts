@@ -283,4 +283,35 @@ describe("pages store: movePage / movePageTo 乐观更新", () => {
     expect(pagesApi.tree).toHaveBeenCalledWith(1)
     expect(usePagesStore.getState().tree.map((n) => n.id)).toEqual([1, 4, 5])
   })
+
+  it("快速切换空间时忽略慢返回的旧空间树响应，不被覆盖", async () => {
+    let resolveSpaceA!: (nodes: PageNode[]) => void
+    let resolveSpaceB!: (nodes: PageNode[]) => void
+    vi.mocked(pagesApi.tree)
+      .mockImplementationOnce(
+        () =>
+          new Promise<PageNode[]>((resolve) => {
+            resolveSpaceA = resolve
+          })
+      )
+      .mockImplementationOnce(
+        () =>
+          new Promise<PageNode[]>((resolve) => {
+            resolveSpaceB = resolve
+          })
+      )
+
+    const pA = usePagesStore.getState().load(10)
+    const pB = usePagesStore.getState().load(20)
+
+    resolveSpaceB([node(200, "Space B Root", 0)])
+    await pB
+    expect(usePagesStore.getState().spaceId).toBe(20)
+    expect(usePagesStore.getState().tree.map((n) => n.id)).toEqual([200])
+
+    resolveSpaceA([node(100, "Stale Space A Root", 0)])
+    await pA
+    expect(usePagesStore.getState().spaceId).toBe(20)
+    expect(usePagesStore.getState().tree.map((n) => n.id)).toEqual([200])
+  })
 })

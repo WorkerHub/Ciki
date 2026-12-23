@@ -30,8 +30,7 @@ import {
 } from "./support/app"
 import { MemoryR2 } from "./support/memory-r2"
 
-const ORIGIN = "https://ciki.oneboy.app"
-const SITE = `${ORIGIN}/api/files`
+const SITE = "/api/files"
 
 /** 站内图 key（UUID 形状过 UPLOAD_KEY_RE）：一张带 `pages/` 前缀，一张是存量平铺。 */
 const KEY_PAGES = "pages/11111111-2222-4333-8444-555555555555.png"
@@ -272,12 +271,9 @@ describe("含图页：下载得 zip（验收 §1）", () => {
       ].join("\n")
     )
 
-    // 只改链接：把站内图地址（绝对 / 相对）抹平后，其余正文与一期产物逐字相同。
+    // 只改链接：把站内图地址（相对路径 / 包内路径）抹平后，其余正文与一期产物逐字相同。
     const mask = (value: string) =>
-      value.replace(
-        /\((?:https:\/\/ciki\.oneboy\.app\/api\/files\/|images\/)[^)\n]+\)/g,
-        "(LINK)"
-      )
+      value.replace(/\((?:\/api\/files\/|images\/)[^)\n]+\)/g, "(LINK)")
     expect(mask(markdownInZip)).toBe(mask(`# ${TITLE}\n\n${OLD_BODY}\n`))
   })
 
@@ -782,7 +778,7 @@ describe("htmlEmbed 内容块导出组装（规格 §8）", () => {
     )
     // 缺失的保留绝对地址
     expect(md).toContain(
-      `[HTML 动画：missing.html](https://ciki.oneboy.app/api/files/${embedKeyMissing})`
+      `[HTML 动画：missing.html](/api/files/${embedKeyMissing})`
     )
   })
 })

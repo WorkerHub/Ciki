@@ -278,7 +278,7 @@ describe("导入渲染：在 Worker 运行时里跑", () => {
     expect(result.value.contentHtml).toContain('width="720"')
     expect(result.value.contentText).toContain("架构设计图")
     expect(result.value.contentMd).toContain(
-      `![架构设计图](https://ciki.oneboy.app/api/files/${previewKey})`
+      `![架构设计图](/api/files/${previewKey})`
     )
   })
 
@@ -308,7 +308,7 @@ describe("导入渲染：在 Worker 运行时里跑", () => {
 
     expect(result.value.contentText).toBe("系统服务 消息队列 持久化存储")
     expect(result.value.contentMd).toBe(
-      `![系统服务 消息队列 持久化存储](https://ciki.oneboy.app/api/files/${previewKey})`
+      `![系统服务 消息队列 持久化存储](/api/files/${previewKey})`
     )
   })
 })
