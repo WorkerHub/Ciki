@@ -552,6 +552,12 @@ export async function executeSpaceImport(
     updateProgress({})
   }
 
+  try {
+    await deleteCheckpoint(checkpoint.zipSha256)
+  } catch {
+    // 清理完成检查点失败不影响导入结果
+  }
+
   updateProgress({ stage: "done" })
 
   return {

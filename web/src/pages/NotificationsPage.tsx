@@ -1,6 +1,6 @@
 import { Empty } from "@cloudflare/kumo/components/empty"
 import { Bell, CheckCheck, ChevronLeft, ChevronRight } from "lucide-react"
-import { useCallback, useEffect, useState } from "react"
+import { useCallback, useEffect, useRef, useState } from "react"
 import { useTranslation } from "react-i18next"
 import { useNavigate } from "react-router"
 import { toast } from "sonner"
@@ -34,18 +34,23 @@ export function NotificationsPage() {
   const markAllRead = useNotificationStore((state) => state.markAllRead)
   const markRead = useNotificationStore((state) => state.markRead)
 
+  const loadSeqRef = useRef(0)
+
   const loadNotifications = useCallback(
     async (pageNumber: number) => {
+      const seq = ++loadSeqRef.current
       setLoading(true)
       setError("")
       try {
         const offset = (pageNumber - 1) * PAGE_SIZE
         const res = await notificationsApi.list({ limit: PAGE_SIZE, offset })
+        if (seq !== loadSeqRef.current) return
         setItems(res.items)
       } catch {
+        if (seq !== loadSeqRef.current) return
         setError(t("notifications.loadFailed"))
       } finally {
-        setLoading(false)
+        if (seq === loadSeqRef.current) setLoading(false)
       }
     },
     [t]
@@ -115,6 +120,8 @@ export function NotificationsPage() {
           readAt: new Date().toISOString()
         }))
       )
+    } catch {
+      setError(t("notifications.loadFailed"))
     } finally {
       setMarkingAll(false)
     }

@@ -12,6 +12,7 @@ import { Hono } from "hono"
 import type { Context } from "hono"
 import { getTablePrefix } from "../lib/table-prefix"
 import { findUserById, type UserRow } from "../db/queries/users"
+import { getBooleanSetting } from "../db/queries/settings"
 import { getTotp, setEmailOtpEnabled, upsertTotp } from "../db/queries/totp"
 import { deleteUserEmailCodes } from "../db/queries/email-codes"
 import {
@@ -109,6 +110,48 @@ async function requirePassword(
     return c.json({ error: "Password is incorrect" }, 403)
   }
   await clearAccountCounters(c.env.DB, prefix, "reauth", String(userId))
+  return null
+}
+
+/**
+ * 强制 2FA（require_2fa）开启时，禁止移除账号的最后一个有效二步因子，
+ * 避免用户启用后立即关闭全部因子绕过强制策略。
+ */
+async function rejectIfLastFactorUnderRequire2fa(
+  c: Context<HonoEnv>,
+  removing: "totp" | "email_otp" | "all_passkeys" | "one_passkey"
+): Promise<Response | null> {
+  const prefix = getTablePrefix(c.env)
+  const required = await getBooleanSetting(
+    c.env.DB,
+    prefix,
+    "require_2fa",
+    false
+  )
+  if (!required) return null
+  const userId = c.get("userId")
+  const totp = await getTotp(c.env.DB, prefix, userId)
+  const passkeys = await countPasskeys(c.env.DB, prefix, userId)
+  const remainingTotp =
+    removing === "totp" ? false : Boolean(totp?.totp_enabled)
+  const remainingEmail =
+    removing === "email_otp" ? false : Boolean(totp?.email_otp_enabled)
+  const remainingPasskeys =
+    removing === "all_passkeys"
+      ? 0
+      : removing === "one_passkey"
+        ? Math.max(0, passkeys - 1)
+        : passkeys
+  if (!remainingTotp && !remainingEmail && remainingPasskeys === 0) {
+    return c.json(
+      {
+        error:
+          "Cannot disable the last two-factor method while 2FA is required",
+        code: "REQUIRE_2FA_LAST_FACTOR"
+      },
+      400
+    )
+  }
   return null
 }
 
@@ -220,7 +263,7 @@ auth2faRoutes.post("/verify", async (c) => {
   }>(c)
   const tempToken = typeof body?.tempToken === "string" ? body.tempToken : ""
   const method = typeof body?.method === "string" ? body.method : ""
-  const code = typeof body?.code === "string" ? body.code : ""
+  const code = typeof body?.code === "string" ? body.code.trim() : ""
   if (!tempToken || !method || !code) {
     return c.json({ error: "tempToken, method, and code required" }, 400)
   }
@@ -304,10 +347,10 @@ auth2faRoutes.post("/verify", async (c) => {
   }
 
   if (!verified) {
+    // 挑战失败计数按 tempToken 全局累计（不按 IP 拆分），防止切 IP 绕过 5 次作废。
     const failures = await consumeCounter(db, prefix, {
       action: "2fa_attempt",
       account: attemptAccount,
-      ip,
       windowSeconds: 300
     })
     if (failures.count >= 5) {
@@ -391,11 +434,20 @@ auth2faRoutes.post("/email-otp/send-login", async (c) => {
 
 /** passkey 登录：options（用 tempToken 找回用户）。 */
 auth2faRoutes.post("/passkey/authenticate/options", async (c) => {
+  const prefix = getTablePrefix(c.env)
+  const ipLimit = await consumeCounter(c.env.DB, prefix, {
+    action: "2fa_passkey_opt",
+    ip: clientIp(c),
+    windowSeconds: 300
+  })
+  if (ipLimit.count > 20) {
+    return c.json({ error: "Too many requests", code: "RATE_LIMITED" }, 429)
+  }
+
   const body = await readJsonBody<{ tempToken?: string }>(c)
   const tempToken = body?.tempToken
   if (!tempToken) return c.json({ error: "tempToken required" }, 400)
 
-  const prefix = getTablePrefix(c.env)
   const login = await readChallenge(
     c.env.DB,
     prefix,
@@ -437,6 +489,17 @@ auth2faRoutes.post("/passkey/authenticate/options", async (c) => {
 
 /** passkey 登录：verify。 */
 auth2faRoutes.post("/passkey/authenticate/verify", async (c) => {
+  const prefix = getTablePrefix(c.env)
+  const db = c.env.DB
+  const ipLimit = await consumeCounter(db, prefix, {
+    action: "2fa_verify",
+    ip: clientIp(c),
+    windowSeconds: 300
+  })
+  if (ipLimit.count > 10) {
+    return c.json({ error: "Too many requests", code: "RATE_LIMITED" }, 429)
+  }
+
   const body = await readJsonBody<
     Record<string, unknown> & { tempToken?: unknown }
   >(c)
@@ -446,8 +509,6 @@ auth2faRoutes.post("/passkey/authenticate/verify", async (c) => {
   const tempToken = typeof body.tempToken === "string" ? body.tempToken : ""
   if (!tempToken) return c.json({ error: "tempToken required" }, 400)
 
-  const prefix = getTablePrefix(c.env)
-  const db = c.env.DB
   const login = await readChallenge(
     db,
     prefix,
@@ -636,6 +697,9 @@ auth2faRoutes.post("/totp/disable", async (c) => {
   const passwordError = await requirePassword(c, body?.password)
   if (passwordError) return passwordError
 
+  const blocked = await rejectIfLastFactorUnderRequire2fa(c, "totp")
+  if (blocked) return blocked
+
   const prefix = getTablePrefix(c.env)
   await upsertTotp(c.env.DB, prefix, c.get("userId"), {
     totp_secret: null,
@@ -801,6 +865,9 @@ auth2faRoutes.delete("/passkey/:credentialId", async (c) => {
   const passwordError = await requirePassword(c, body?.password)
   if (passwordError) return passwordError
 
+  const blocked = await rejectIfLastFactorUnderRequire2fa(c, "one_passkey")
+  if (blocked) return blocked
+
   const prefix = getTablePrefix(c.env)
   const removed = await deletePasskey(
     c.env.DB,
@@ -816,6 +883,9 @@ auth2faRoutes.post("/passkey/disable", async (c) => {
   const body = await readJsonBody<{ password?: string }>(c)
   const passwordError = await requirePassword(c, body?.password)
   if (passwordError) return passwordError
+
+  const blocked = await rejectIfLastFactorUnderRequire2fa(c, "all_passkeys")
+  if (blocked) return blocked
 
   const prefix = getTablePrefix(c.env)
   await deleteUserPasskeys(c.env.DB, prefix, c.get("userId"))
@@ -922,6 +992,9 @@ auth2faRoutes.post("/email-otp/disable", async (c) => {
   const body = await readJsonBody<{ password?: string }>(c)
   const passwordError = await requirePassword(c, body?.password)
   if (passwordError) return passwordError
+
+  const blocked = await rejectIfLastFactorUnderRequire2fa(c, "email_otp")
+  if (blocked) return blocked
 
   const prefix = getTablePrefix(c.env)
   const userId = c.get("userId")

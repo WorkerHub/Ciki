@@ -1,5 +1,5 @@
 import { RotateCcw, Trash2 } from "lucide-react"
-import { lazy, Suspense, useEffect, useState } from "react"
+import { lazy, Suspense, useEffect, useRef, useState } from "react"
 import { useTranslation } from "react-i18next"
 import { toast } from "sonner"
 import {
@@ -106,12 +106,17 @@ export function RevisionsDialog({
     }
   }
 
+  const previewSeqRef = useRef(0)
+
   const preview = async (versionNo: number) => {
+    const seq = ++previewSeqRef.current
     setError("")
     try {
       const detail = await pagesApi.revision(pageId, versionNo)
+      if (seq !== previewSeqRef.current) return
       setSelected(detail)
     } catch (previewError) {
+      if (seq !== previewSeqRef.current) return
       setError(describeApiError(previewError))
     }
   }

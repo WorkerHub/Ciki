@@ -1255,4 +1255,41 @@ describe("评论通知（notifications 迁移 + 同步产生 + 通知接口）",
     expect(body.id).toBeGreaterThan(0)
     expect(body.bodyMd).toBe("表损坏时的评论")
   })
+
+  it("跨空间隔离：被移出私密空间的原页面作者不再收到该私密页面的评论通知", async () => {
+    const { env } = await initializedContext()
+    const admin = await adminSession(env)
+    const userA = await userSession(env, admin, "removed-author@example.com")
+    const userB = await userSession(env, admin, "active-member@example.com")
+    const userAId = await meId(env, userA)
+
+    const space = await createSpace(env, admin, "私密隔离空间")
+    await addMember(env, admin, space.id, userA, "editor")
+    await addMember(env, admin, space.id, userB, "editor")
+
+    const page = await createPage(env, userA, "绝密架构设计", space.id)
+
+    // 把原页面作者 A 移出私密空间
+    const kickRes = await jsonRequest(
+      env,
+      "DELETE",
+      `/api/spaces/${space.id}/members/${userAId}`,
+      undefined,
+      admin
+    )
+    expect(kickRes.status).toBe(200)
+
+    // B 在该私密页面发表评论
+    await postComment(env, userB, page.id, "包含机密信息的评论")
+
+    // A 无权再看到该空间，因此未读通知数必须为 0
+    const unreadRes = await jsonRequest(
+      env,
+      "GET",
+      "/api/notifications/unread-count",
+      undefined,
+      userA
+    )
+    expect(await unreadRes.json()).toMatchObject({ count: 0 })
+  })
 })

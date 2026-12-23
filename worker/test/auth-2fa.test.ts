@@ -646,4 +646,57 @@ describe("已有因子时新增/启用因子必须密码重认证", () => {
     expect(blocked.status).toBe(429)
     expect(await blocked.json()).toMatchObject({ code: "RATE_LIMITED" })
   })
+
+  it("TOTP 验证码带首尾空白不能绕过防重放，且 require_2fa 开启时禁止移除最后一种因子", async () => {
+    const { env } = await initializedContext()
+    const admin = await adminSession(env)
+    const secret = await enableTotp(env, admin)
+
+    // 第一次登录用正常 TOTP 码
+    const login1 = await jsonRequest(env, "POST", "/api/auth/login", {
+      email: "admin@example.com",
+      password: PASSWORD
+    })
+    const { tempToken: token1 } = (await login1.json()) as { tempToken: string }
+    const code = codeAt(secret, 30_000)
+    const verify1 = await jsonRequest(env, "POST", "/api/auth/2fa/verify", {
+      tempToken: token1,
+      method: "totp",
+      code
+    })
+    expect(verify1.status).toBe(200)
+
+    // 第二次登录拿同一个 TOTP 码前后加空格尝试重放 → 必须 401 拒绝
+    const login2 = await jsonRequest(env, "POST", "/api/auth/login", {
+      email: "admin@example.com",
+      password: PASSWORD
+    })
+    const { tempToken: token2 } = (await login2.json()) as { tempToken: string }
+    const replay = await jsonRequest(env, "POST", "/api/auth/2fa/verify", {
+      tempToken: token2,
+      method: "totp",
+      code: ` ${code} `
+    })
+    expect(replay.status).toBe(401)
+
+    // 开启 require_2fa 后，禁止停用最后一个二步因子
+    await jsonRequest(
+      env,
+      "PUT",
+      "/api/admin/settings",
+      { require2fa: true },
+      admin
+    )
+    const disableRes = await jsonRequest(
+      env,
+      "POST",
+      "/api/auth/2fa/totp/disable",
+      { password: PASSWORD },
+      admin
+    )
+    expect(disableRes.status).toBe(400)
+    expect(await disableRes.json()).toMatchObject({
+      code: "REQUIRE_2FA_LAST_FACTOR"
+    })
+  })
 })

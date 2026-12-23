@@ -718,4 +718,41 @@ describe("搜索：祖先链 ancestors 与空正文片段", () => {
     expect(result.results[0].pageId).toBe(page.id)
     expect(result.results[0].snippet).toBe("")
   })
+
+  it("FTS5 防护：含 NUL 字节不 500，独立标点词（- / &）不归零正常多词搜索", async () => {
+    const { env } = await initializedContext()
+    const admin = await adminSession(env)
+    const page = await createPage(
+      env,
+      admin,
+      "API Guide",
+      "Authentication and Foo Bar reference"
+    )
+
+    // NUL 字节不能抛 500
+    const nulOnly = await jsonRequest(
+      env,
+      "GET",
+      "/api/search?q=%00",
+      undefined,
+      admin
+    )
+    expect(nulOnly.status).toBe(200)
+    expect(await nulOnly.json()).toEqual({ query: "\u0000", results: [] })
+
+    const nulInside = await jsonRequest(
+      env,
+      "GET",
+      "/api/search?q=API%00Guide",
+      undefined,
+      admin
+    )
+    expect(nulInside.status).toBe(200)
+
+    // 独立连字符/符号不把多词 AND 搜成 0 条
+    const withDash = await search(env, admin, "API - Guide")
+    expect(withDash.results.map((item) => item.pageId)).toContain(page.id)
+    const withAmp = await search(env, admin, "Foo & Bar")
+    expect(withAmp.results.map((item) => item.pageId)).toContain(page.id)
+  })
 })

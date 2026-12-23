@@ -396,5 +396,19 @@ describe("Excalidraw 画布块 HTML 载具属性消毒", () => {
       expect(html).not.toContain("data-name=")
       expect(html).toContain("评论内容")
     })
+
+    it("危险协议的 img[src] 直接剥除，绝不改写进 data-original-src", () => {
+      for (const bad of [
+        "javascript:alert(1)",
+        "vbscript:msgbox(1)",
+        "data:text/html,<script>alert(1)</script>"
+      ]) {
+        const html = sanitizePageHtml(`<img src="${bad}" alt="x">`)
+        expect(html).not.toContain("data-original-src")
+        expect(html).not.toContain("javascript:")
+        expect(html).not.toContain("vbscript:")
+        expect(html).not.toContain("data:text/html")
+      }
+    })
   })
 })

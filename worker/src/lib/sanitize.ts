@@ -165,6 +165,7 @@ function createFilter(policy: ImageSrcPolicy): FilterXSS {
           return FILE_SRC.test(value) || HTTPS_SRC.test(value) ? undefined : ""
         }
         if (FILE_SRC.test(value) || DATA_SRC.test(value)) return
+        if (!SAFE_ORIGINAL_SRC.test(value)) return ""
         return `data-original-src="${escapeAttrValue(value)}" data-confluence-img="true"`
       }
       if (tag === "img" && name === "data-original-src") {

@@ -10,7 +10,7 @@
  * 主键而不是索引；可见性、空间过滤与软删口径与 FTS 路径完全一致。
  */
 import { Hono } from "hono"
-import { listAncestors } from "../db/queries/pages"
+import { type AncestorRow, listAncestorsBatch } from "../db/queries/pages"
 import { makeSnippet, toMatchQuery } from "../lib/fts"
 import { parseId } from "../lib/http"
 import { toPlainText } from "../lib/sanitize"
@@ -47,16 +47,13 @@ function parsePageIdQuery(query: string): number | null {
 }
 
 /** 结果行的对外形态：标题与空间名剥标签，片段是纯文本，祖先链只含祖先页。 */
-async function toSearchResult(
+function formatSearchResult(
   row: SearchHitRow,
   query: string,
-  db: D1Database,
-  prefix: string
+  ancestorsMap: Map<number, AncestorRow[]>
 ) {
   const ancestors =
-    row.parentId === null
-      ? []
-      : await listAncestors(db, prefix, row.pageId, row.spaceId)
+    row.parentId === null ? [] : (ancestorsMap.get(row.pageId) ?? [])
   return {
     pageId: row.pageId,
     title: toPlainText(row.title),
@@ -96,7 +93,7 @@ searchRoutes.get("/", async (c) => {
 
   // 编号精确查：命中就置顶，未命中不影响任何非数字查询
   const exactId = parsePageIdQuery(query)
-  let exactResult: Awaited<ReturnType<typeof toSearchResult>> | null = null
+  let exactRow: SearchHitRow | null = null
   if (exactId !== null) {
     const exactStmt = c.env.DB.prepare(
       `SELECT CAST(p.id AS INTEGER) AS pageId,
@@ -113,7 +110,7 @@ searchRoutes.get("/", async (c) => {
           ${spaceFilter}
           ${membershipFilter}`
     )
-    const exactRow = siteAdmin
+    exactRow = siteAdmin
       ? await exactStmt
           .bind(...[exactId, ...(spaceId !== null ? [spaceId] : [])])
           .first<SearchHitRow>()
@@ -126,56 +123,62 @@ searchRoutes.get("/", async (c) => {
             ]
           )
           .first<SearchHitRow>()
-    if (exactRow)
-      exactResult = await toSearchResult(exactRow, query, c.env.DB, prefix)
   }
 
   const match = toMatchQuery(query)
-  if (!match) {
-    return c.json({ query, results: exactResult ? [exactResult] : [] })
+  let hitRows: SearchHitRow[] = []
+  if (match) {
+    const stmt = c.env.DB.prepare(
+      `SELECT CAST(f.page_id AS INTEGER) AS pageId,
+              p.title AS title,
+              p.content_text AS contentText,
+              p.parent_id AS parentId,
+              p.updated_at AS updatedAt,
+              p.space_id AS spaceId,
+              s.name AS spaceName
+         FROM ${fts} f
+         JOIN ${pages} p ON p.id = CAST(f.page_id AS INTEGER)
+          AND p.deleted_at IS NULL
+         JOIN ${spaces} s ON s.id = p.space_id
+        WHERE ${fts} MATCH ?
+          ${spaceFilter}
+          ${membershipFilter}
+        ORDER BY bm25(${fts}, 0.0, 10.0, 1.0)
+        LIMIT ?`
+    )
+    const hits = siteAdmin
+      ? await stmt
+          .bind(...[match, ...(spaceId !== null ? [spaceId] : []), limit])
+          .all<SearchHitRow>()
+      : await stmt
+          .bind(
+            ...[
+              match,
+              ...(spaceId !== null ? [spaceId] : []),
+              c.get("userId"),
+              limit
+            ]
+          )
+          .all<SearchHitRow>()
+    hitRows = hits.results
   }
 
-  const stmt = c.env.DB.prepare(
-    `SELECT CAST(f.page_id AS INTEGER) AS pageId,
-            p.title AS title,
-            p.content_text AS contentText,
-            p.parent_id AS parentId,
-            p.updated_at AS updatedAt,
-            p.space_id AS spaceId,
-            s.name AS spaceName
-       FROM ${fts} f
-       JOIN ${pages} p ON p.id = CAST(f.page_id AS INTEGER)
-        AND p.deleted_at IS NULL
-       JOIN ${spaces} s ON s.id = p.space_id
-      WHERE ${fts} MATCH ?
-        ${spaceFilter}
-        ${membershipFilter}
-      ORDER BY bm25(${fts}, 0.0, 10.0, 1.0)
-      LIMIT ?`
-  )
-  const hits = siteAdmin
-    ? await stmt
-        .bind(...[match, ...(spaceId !== null ? [spaceId] : []), limit])
-        .all<SearchHitRow>()
-    : await stmt
-        .bind(
-          ...[
-            match,
-            ...(spaceId !== null ? [spaceId] : []),
-            c.get("userId"),
-            limit
-          ]
-        )
-        .all<SearchHitRow>()
+  const combinedRows = [
+    ...(exactRow ? [exactRow] : []),
+    ...hitRows.filter((row) => row.pageId !== exactRow?.pageId)
+  ].slice(0, limit)
 
-  const merged = (
-    await Promise.all(
-      hits.results.map((row) => toSearchResult(row, query, c.env.DB, prefix))
-    )
-  ).filter((result) => result.pageId !== exactResult?.pageId)
-  const results = (exactResult ? [exactResult, ...merged] : merged).slice(
-    0,
-    limit
+  // 单次批量递归查询拉取全部非顶层命中的祖先链，消除 N+1 子请求放大。
+  const ancestorsMap = await listAncestorsBatch(
+    c.env.DB,
+    prefix,
+    combinedRows
+      .filter((row) => row.parentId !== null)
+      .map((row) => ({ pageId: row.pageId, spaceId: row.spaceId }))
+  )
+
+  const results = combinedRows.map((row) =>
+    formatSearchResult(row, query, ancestorsMap)
   )
 
   return c.json({ query, results })

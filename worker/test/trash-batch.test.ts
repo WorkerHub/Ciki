@@ -468,5 +468,15 @@ describe("回收站跨空间汇总与批量处理接口", () => {
     )
     expect(emptyBatch.status).toBe(200)
     expect(await emptyBatch.json()).toEqual({ results: [] })
+
+    const tooMany = await jsonRequest(
+      env,
+      "POST",
+      "/api/pages/trash/batch",
+      { action: "restore", ids: Array.from({ length: 101 }, (_, i) => i + 1) },
+      admin
+    )
+    expect(tooMany.status).toBe(400)
+    expect(await tooMany.json()).toMatchObject({ code: "TOO_MANY_IDS" })
   })
 })

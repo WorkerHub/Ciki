@@ -47,8 +47,8 @@ export interface PageBodyRow {
   content_md: string
 }
 
-/** 每批正文行数：单行正文上限 2MB，5 行一批远低于 isolate 的内存上限。 */
-export const BODY_BATCH_SIZE = 5
+/** 每批正文行数：按 25 行分批以大幅减少 D1 子请求数，同时仍远低于 isolate 内存上限。 */
+export const BODY_BATCH_SIZE = 25
 
 /**
  * 单轮实际读取的内容对象数上限：未命中缓存的对象数超过它就中止图片扫描（fail closed，不删任何对象）。

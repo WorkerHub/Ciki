@@ -14,11 +14,12 @@ import {
 import { findUserById } from "../db/queries/users"
 import { toPlainText } from "../lib/sanitize"
 import { usersTable } from "../lib/tables"
+import { resolveSpaceRole } from "./space-access"
 
 export interface CreateCommentNotificationsInput {
   db: D1Database
   prefix: string
-  page: { id: number; title: string; created_by: number }
+  page: { id: number; space_id: number; title: string; created_by: number }
   commentId: number
   commenterId: number
   html: string
@@ -59,22 +60,34 @@ export async function createCommentNotifications(
 
   if (recipients.size === 0) return
 
-  // 排除 Agent 账号与不存在的用户
+  // 排除 Agent 账号、不存在的用户以及当前无权访问该空间的非成员，防止跨空间标题/摘要泄漏
   const candidateIds = Array.from(recipients.keys())
   const placeholders = candidateIds.map(() => "?").join(", ")
   const rows = await db
     .prepare(
-      `SELECT id, kind FROM ${usersTable(prefix)} WHERE id IN (${placeholders})`
+      `SELECT id, kind, role FROM ${usersTable(prefix)} WHERE id IN (${placeholders})`
     )
     .bind(...candidateIds)
-    .all<{ id: number; kind: string }>()
+    .all<{ id: number; kind: string; role: string }>()
 
-  const humanUserIds = new Set(
-    rows.results.filter((r) => r.kind !== "agent").map((r) => r.id)
+  const humanUsers = new Map(
+    rows.results.filter((r) => r.kind !== "agent").map((r) => [r.id, r])
   )
 
   for (const id of candidateIds) {
-    if (!humanUserIds.has(id)) {
+    const recipient = humanUsers.get(id)
+    if (!recipient) {
+      recipients.delete(id)
+      continue
+    }
+    const spaceRole = await resolveSpaceRole(
+      db,
+      prefix,
+      page.space_id,
+      recipient.id,
+      recipient.role === "admin"
+    )
+    if (!spaceRole) {
       recipients.delete(id)
     }
   }

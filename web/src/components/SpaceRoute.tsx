@@ -57,6 +57,7 @@ export function SpaceRoute() {
         </div>
       )
     }
+    if (status === "ready") return <NotFound />
     return <SpaceSkeleton />
   }
 

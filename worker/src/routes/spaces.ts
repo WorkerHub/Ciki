@@ -415,12 +415,23 @@ spaceRoutes.post("/:id/members", async (c) => {
   }
 
   const now = new Date().toISOString()
-  await insertSpaceMember(c.env.DB, prefix, {
-    space_id: access.space.id,
-    user_id: userId,
-    role: body.role,
-    created_at: now
-  }).run()
+  try {
+    await insertSpaceMember(c.env.DB, prefix, {
+      space_id: access.space.id,
+      user_id: userId,
+      role: body.role,
+      created_at: now
+    }).run()
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err)
+    if (message.includes("UNIQUE constraint failed")) {
+      return c.json(
+        { error: "User is already a member", code: "ALREADY_MEMBER" },
+        409
+      )
+    }
+    throw err
+  }
 
   const isAgent = user.kind === "agent"
   let ownerName: string | null = null

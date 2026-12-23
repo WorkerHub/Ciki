@@ -75,10 +75,30 @@ export function ExcalidrawModal({
       return
     }
 
+    const trimmedSceneKey = sceneKey.trim()
+    const validSceneKey =
+      !trimmedSceneKey.includes("..") &&
+      /^(?:(?:avatars|pages|imports)\/)?[A-Za-z0-9._-]+\.json$/i.test(
+        trimmedSceneKey
+      )
+    if (!validSceneKey) {
+      setError("Invalid scene key")
+      setLoadFailed(true)
+      setInitialData({
+        elements: [],
+        appState: {
+          theme: resolvedModeRef.current,
+          isLoading: false
+        }
+      })
+      setLoadingScene(false)
+      return
+    }
+
     setLoadingScene(true)
     setError("")
 
-    fetch(`/api/files/${sceneKey}`, { credentials: "include" })
+    fetch(`/api/files/${trimmedSceneKey}`, { credentials: "include" })
       .then(async (res) => {
         if (!res.ok) {
           throw new Error(`Failed to load scene: ${res.statusText}`)

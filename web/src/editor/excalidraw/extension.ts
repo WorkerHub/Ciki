@@ -25,6 +25,16 @@ function stopForInteractive({ event }: { event: Event }): boolean {
   )
 }
 
+const SAFE_CANVAS_KEY_RE =
+  /^(?:(?:avatars|pages|imports)\/)?[A-Za-z0-9._-]+\.(?:png|jpe?g|gif|webp|json)$/i
+
+function safeCanvasKey(raw: unknown): string {
+  if (typeof raw !== "string") return ""
+  const trimmed = raw.trim()
+  if (!trimmed || trimmed.includes("..")) return ""
+  return SAFE_CANVAS_KEY_RE.test(trimmed) ? trimmed : ""
+}
+
 export const WikiExcalidraw = Node.create<ExcalidrawOptions>({
   name: "excalidraw",
   priority: 1000,
@@ -53,10 +63,11 @@ export const WikiExcalidraw = Node.create<ExcalidrawOptions>({
         default: "",
         parseHTML: (element) => element.getAttribute("data-preview-key") ?? "",
         renderHTML: (attributes) => {
-          if (!attributes.previewKey) return {}
+          const safeKey = safeCanvasKey(attributes.previewKey)
+          if (!safeKey) return {}
           return {
-            "data-preview-key": attributes.previewKey,
-            src: `/api/files/${attributes.previewKey}`
+            "data-preview-key": safeKey,
+            src: `/api/files/${safeKey}`
           }
         }
       },

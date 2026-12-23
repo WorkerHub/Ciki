@@ -668,11 +668,13 @@ export function PageView() {
             <p className="text-sm text-muted-foreground">
               {t("page.view.empty.body")}
             </p>
-            <Button asChild size="sm" variant="outline" className="mt-3">
-              <Link to={pageEditPath(page.id)}>
-                {t("page.view.empty.start")}
-              </Link>
-            </Button>
+            {canWrite ? (
+              <Button asChild size="sm" variant="outline" className="mt-3">
+                <Link to={pageEditPath(page.id)}>
+                  {t("page.view.empty.start")}
+                </Link>
+              </Button>
+            ) : null}
           </div>
         )}
 

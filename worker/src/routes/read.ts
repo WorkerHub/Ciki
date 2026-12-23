@@ -28,7 +28,12 @@ import { listTokenVisibleSpaces, tokenScopeAllows } from "../core/token-scope"
 import { makeSnippet, toMatchQuery } from "../lib/fts"
 import { parseId } from "../lib/http"
 import { toPlainText } from "../lib/sanitize"
-import { pagesFtsTable, pagesTable, spaceMembersTable } from "../lib/tables"
+import {
+  pagesFtsTable,
+  pagesTable,
+  spaceMembersTable,
+  tokenSpaceScopesTable
+} from "../lib/tables"
 import { getTablePrefix } from "../lib/table-prefix"
 import { readTokenMiddleware } from "../middleware/read-token"
 import { EMBED_KEY_RE, UPLOAD_KEY_RE } from "../lib/upload"
@@ -70,13 +75,22 @@ function spaceFilters(c: Context<HonoEnv>, prefix: string): SpaceFilter[] {
   const scope = c.get("tokenScope")
   if (scope !== null) {
     // 空集不会落库（getTokenScope 无行即回 null），防御性地当作「什么都看不见」。
+    // 使用单参数子查询替代展开 `IN (?,?,...)`，避免令牌绑定超百个空间时撞穿 D1 100 参数上限。
+    const tokenId = c.get("tokenId")
     filters.push(
       scope.length === 0
         ? { sql: "AND 1 = 0", binds: [] }
-        : {
-            sql: `AND p.space_id IN (${scope.map(() => "?").join(", ")})`,
-            binds: scope
-          }
+        : typeof tokenId === "number"
+          ? {
+              sql: `AND p.space_id IN (
+                SELECT space_id FROM ${tokenSpaceScopesTable(prefix)} WHERE token_id = ?
+              )`,
+              binds: [tokenId]
+            }
+          : {
+              sql: `AND p.space_id IN (${scope.map(() => "?").join(", ")})`,
+              binds: scope
+            }
     )
   }
 

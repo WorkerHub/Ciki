@@ -158,25 +158,30 @@ export async function collectReferencedKeys(env: Env): Promise<Set<string>> {
     scanned_at: string
   }> = []
 
-  for (const hash of missHashes) {
-    const content = await readContent(env, hash)
-    const keys = extractFileKeys(content)
-    for (const key of keys) {
-      referenced.add(key)
+  try {
+    for (const hash of missHashes) {
+      const content = await readContent(env, hash)
+      const keys = extractFileKeys(content)
+      for (const key of keys) {
+        referenced.add(key)
+      }
+      pendingScans.push({
+        content_hash: hash,
+        file_keys: keys,
+        scanned_at: new Date().toISOString()
+      })
+      if (pendingScans.length >= 100) {
+        await upsertContentRefScans(env.DB, prefix, pendingScans)
+        pendingScans.length = 0
+      }
     }
-    pendingScans.push({
-      content_hash: hash,
-      file_keys: keys,
-      scanned_at: new Date().toISOString()
-    })
-    if (pendingScans.length >= 50) {
+  } finally {
+    // 即使中途因超时或个别对象读取异常中止，也把已扫描到的批次落盘缓存，
+    // 确保下一轮清理能增量续扫，避免每次冷缓存都从头撞子请求上限。
+    if (pendingScans.length > 0) {
       await upsertContentRefScans(env.DB, prefix, pendingScans)
       pendingScans.length = 0
     }
-  }
-
-  if (pendingScans.length > 0) {
-    await upsertContentRefScans(env.DB, prefix, pendingScans)
   }
 
   return referenced

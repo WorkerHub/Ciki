@@ -10,6 +10,7 @@ interface NotificationsState {
   decrementUnreadCount: (amount?: number) => void
   markAllRead: () => Promise<void>
   markRead: (id: number) => Promise<void>
+  reset: () => void
 }
 
 export const useNotificationStore = create<NotificationsState>((set, get) => ({
@@ -45,6 +46,10 @@ export const useNotificationStore = create<NotificationsState>((set, get) => ({
   markRead: async (id: number) => {
     await notificationsApi.markRead(id)
     get().decrementUnreadCount(1)
+  },
+
+  reset: () => {
+    set({ unreadCount: 0, loading: false })
   }
 }))
 

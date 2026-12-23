@@ -320,21 +320,26 @@ export async function findUsersByIds(
   ids: number[]
 ): Promise<Map<number, UserAuthorSummary>> {
   const uniqueIds = Array.from(new Set(ids.filter((id) => id > 0)))
-  if (uniqueIds.length === 0) return new Map()
-  const placeholders = uniqueIds.map(() => "?").join(", ")
-  const rows = await db
-    .prepare(
-      `SELECT u.id, u.username, u.avatar_key, u.kind,
-              CASE WHEN u.kind = 'agent' THEN o.username ELSE NULL END AS owner_name
-         FROM ${usersTable(prefix)} u
-         LEFT JOIN ${usersTable(prefix)} o ON o.id = u.owner_user_id
-        WHERE u.id IN (${placeholders})`
-    )
-    .bind(...uniqueIds)
-    .all<UserAuthorSummary>()
   const map = new Map<number, UserAuthorSummary>()
-  for (const row of rows.results) {
-    map.set(row.id, row)
+  if (uniqueIds.length === 0) return map
+  // D1 单条语句最多 100 个绑定参数，按 90 分片查询避免超限 500。
+  const CHUNK = 90
+  for (let i = 0; i < uniqueIds.length; i += CHUNK) {
+    const chunk = uniqueIds.slice(i, i + CHUNK)
+    const placeholders = chunk.map(() => "?").join(", ")
+    const rows = await db
+      .prepare(
+        `SELECT u.id, u.username, u.avatar_key, u.kind,
+                CASE WHEN u.kind = 'agent' THEN o.username ELSE NULL END AS owner_name
+           FROM ${usersTable(prefix)} u
+           LEFT JOIN ${usersTable(prefix)} o ON o.id = u.owner_user_id
+          WHERE u.id IN (${placeholders})`
+      )
+      .bind(...chunk)
+      .all<UserAuthorSummary>()
+    for (const row of rows.results) {
+      map.set(row.id, row)
+    }
   }
   return map
 }

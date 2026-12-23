@@ -24,12 +24,20 @@ export function toIndexText(input: string): string {
 
 /** 把用户输入翻成 FTS5 MATCH 表达式；没有可用词时返回 null。 */
 export function toMatchQuery(input: string): string | null {
-  const terms = input.trim().split(/\s+/).filter(Boolean).slice(0, 6)
+  // 先清除 NUL 与控制字符，防止 SQLite C 层 FTS5 解析器在 \0 处截断抛出 unterminated string 500。
+  let safeInput = ""
+  for (const ch of input) {
+    const code = ch.charCodeAt(0)
+    safeInput += code < 0x20 || code === 0x7f ? " " : ch
+  }
+  const terms = safeInput.trim().split(/\s+/).filter(Boolean).slice(0, 6)
   const parts: string[] = []
   for (const raw of terms) {
     // 去掉 FTS5 语法字符，避免用户输入变成查询语法。
     const cleaned = raw.replace(/["'(){}:*^,.;!?[\]\\]/g, "").trim()
     if (!cleaned) continue
+    // 纯标点词（如 `-`、`&`、`/`、`—`）会被 unicode61 分词器吞成空短语导致 AND 结果归零，跳过。
+    if (!/[\p{L}\p{N}]/u.test(cleaned)) continue
     const indexed = toIndexText(cleaned)
     if (!indexed) continue
     if (CJK_TEST.test(cleaned)) parts.push(`"${indexed}"`)

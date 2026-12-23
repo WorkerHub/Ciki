@@ -40,28 +40,32 @@ function escapeRegExp(value: string): string {
 }
 
 /**
- * MD 里的站内**图片**引用：`![alt](https://ciki.oneboy.app/api/files/<key>)`。
- *
- * 锚在图片语法上而不是裸 URL：规格 §3 定义的是「图片引用」，正文里别处出现的
- * `/api/files/` 地址（链接、行内代码）不该被改写。alt 允许转义方括号（派生器会把
- * alt 里的 `[`/`]` 转义），key 到 `)` 或空白为止。
+ * 站内文件 URL 前缀正则片段：
+ * - 永远匹配相对路径 `/api/files/`；
+ * - 当调用方传入当前请求 `siteOrigin`（如 `https://wiki.example.com`）时，
+ *   同时兼容存量 `content_md` 中未重保存的同源绝对地址 `${siteOrigin}/api/files/`，
+ *   且绝不匹配第三方域名的 `/api/files/` 链接。
  */
-const SITE_IMAGE_RE = new RegExp(
-  `(!\\[(?:\\\\.|[^\\]\\\\])*\\]\\()${escapeRegExp(SITE_FILE_PREFIX)}([^)\\s]+)\\)`,
-  "g"
-)
+function siteFilePrefixPattern(siteOrigin?: string): string {
+  const normalized = siteOrigin?.trim().replace(/\/+$/, "")
+  const rel = escapeRegExp(SITE_FILE_PREFIX)
+  if (!normalized) return rel
+  return `(?:${escapeRegExp(normalized)})?${rel}`
+}
 
-/**
- * MD 里的站内 **embed** 引用：`[HTML 动画：<name>](https://ciki.oneboy.app/api/files/<key>)`。
- *
- * 锚在固定文案前缀 `[HTML 动画：` 上而不是裸 URL：正文里别处出现的 `/api/files/` 地址
- * 不该被改写。name 允许转义方括号（派生器会把 name 里的 `[`/`]` 转义），key 到 `)` 或
- * 空白为止。
- */
-const EMBED_LINK_RE = new RegExp(
-  `(\\[${escapeRegExp(EMBED_LINK_LABEL)}(?:\\\\.|[^\\]\\\\])*\\]\\()${escapeRegExp(SITE_FILE_PREFIX)}([^)\\s]+)\\)`,
-  "g"
-)
+function siteImageRe(siteOrigin?: string): RegExp {
+  return new RegExp(
+    `(!\\[(?:\\\\.|[^\\]\\\\])*\\]\\()${siteFilePrefixPattern(siteOrigin)}([^)\\s]+)\\)`,
+    "g"
+  )
+}
+
+function embedLinkRe(siteOrigin?: string): RegExp {
+  return new RegExp(
+    `(\\[${escapeRegExp(EMBED_LINK_LABEL)}(?:\\\\.|[^\\]\\\\])*\\]\\()${siteFilePrefixPattern(siteOrigin)}([^)\\s]+)\\)`,
+    "g"
+  )
+}
 
 export interface MarkdownDownloadPage {
   title: string
@@ -142,9 +146,9 @@ export function markdownDocument(page: MarkdownDownloadPage): string {
  * 形状不合规的（`svg`、多级前缀、大写 hex 等）与站外图同等对待：不计入分流依据、
  * 也不改写。
  */
-export function siteImageKeys(markdown: string): string[] {
+export function siteImageKeys(markdown: string, siteOrigin?: string): string[] {
   const keys: string[] = []
-  for (const match of markdown.matchAll(SITE_IMAGE_RE)) {
+  for (const match of markdown.matchAll(siteImageRe(siteOrigin))) {
     const key = match[2]
     if (!UPLOAD_KEY_RE.test(key) || keys.includes(key)) continue
     keys.push(key)
@@ -211,10 +215,11 @@ export function imageLink(name: string): string {
  */
 export function rewriteSiteImageLinks(
   markdown: string,
-  resolve: (key: string) => string | null
+  resolve: (key: string) => string | null,
+  siteOrigin?: string
 ): string {
   return markdown.replace(
-    SITE_IMAGE_RE,
+    siteImageRe(siteOrigin),
     (match: string, head: string, rawKey: string) => {
       if (!UPLOAD_KEY_RE.test(rawKey)) return match
       const name = resolve(rawKey)
@@ -291,9 +296,9 @@ export function cleanEmbedFilename(name: string): string {
  * 判据：地址是常量 origin + `/api/files/`，key 形状过 `EMBED_KEY_RE`
  * （`embeds/<uuid>.html`）。形状不合规的与站外链接同等对待：不计入分流依据、不改写。
  */
-export function siteEmbedKeys(markdown: string): string[] {
+export function siteEmbedKeys(markdown: string, siteOrigin?: string): string[] {
   const keys: string[] = []
-  for (const match of markdown.matchAll(EMBED_LINK_RE)) {
+  for (const match of markdown.matchAll(embedLinkRe(siteOrigin))) {
     const key = match[2]
     if (!EMBED_KEY_RE.test(key) || keys.includes(key)) continue
     keys.push(key)
@@ -335,10 +340,11 @@ export function embedLink(name: string): string {
  */
 export function rewriteSiteEmbedLinks(
   markdown: string,
-  resolve: (key: string) => string | null
+  resolve: (key: string) => string | null,
+  siteOrigin?: string
 ): string {
   return markdown.replace(
-    EMBED_LINK_RE,
+    embedLinkRe(siteOrigin),
     (match: string, head: string, rawKey: string) => {
       if (!EMBED_KEY_RE.test(rawKey)) return match
       const name = resolve(rawKey)

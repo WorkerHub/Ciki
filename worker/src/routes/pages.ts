@@ -377,6 +377,33 @@ pageRoutes.get("/trash", async (context) => {
   )
 })
 
+const MAX_TRASH_BATCH_IDS = 100
+const RESTORE_FTS_CHUNK_SIZE = 40
+
+async function restoreSubtreeWithFts(
+  database: D1Database,
+  prefix: string,
+  pageId: number,
+  deletedAt: string,
+  now: string
+): Promise<void> {
+  const rows = await listSubtreeDeletedRows(database, prefix, pageId, deletedAt)
+  await database.batch(restoreSubtree(database, prefix, pageId, deletedAt, now))
+  // 分批重建 FTS 索引，避免大子树恢复一次性把所有 content_text 塞进单个 db.batch 触发 D1 上限。
+  for (let i = 0; i < rows.length; i += RESTORE_FTS_CHUNK_SIZE) {
+    const chunk = rows.slice(i, i + RESTORE_FTS_CHUNK_SIZE)
+    await database.batch(
+      chunk.flatMap((row) =>
+        indexPageStatements(database, prefix, {
+          id: row.id,
+          title: row.title,
+          contentText: row.content_text
+        })
+      )
+    )
+  }
+}
+
 pageRoutes.post("/trash/batch", async (context) => {
   const body = await readJsonBody<BatchTrashBody>(context)
   if (
@@ -386,6 +413,15 @@ pageRoutes.post("/trash/batch", async (context) => {
   ) {
     return context.json(
       { error: "action must be restore or purge, and ids must be an array" },
+      400
+    )
+  }
+  if (body.ids.length > MAX_TRASH_BATCH_IDS) {
+    return context.json(
+      {
+        error: `At most ${MAX_TRASH_BATCH_IDS} ids allowed per batch`,
+        code: "TOO_MANY_IDS"
+      },
       400
     )
   }
@@ -445,23 +481,14 @@ pageRoutes.post("/trash/batch", async (context) => {
         }
       }
 
-      const rows = await listSubtreeDeletedRows(
+      const now = new Date().toISOString()
+      await restoreSubtreeWithFts(
         database,
         prefix,
         page.id,
-        page.deleted_at
+        page.deleted_at,
+        now
       )
-      const now = new Date().toISOString()
-      await database.batch([
-        ...restoreSubtree(database, prefix, page.id, page.deleted_at, now),
-        ...rows.flatMap((row) =>
-          indexPageStatements(database, prefix, {
-            id: row.id,
-            title: row.title,
-            contentText: row.content_text
-          })
-        )
-      ])
       results.push({ id: pageId, ok: true })
     } else {
       if (!page) {
@@ -524,13 +551,14 @@ pageRoutes.get("/:id/download", async (c) => {
   const role = await pageSpaceRole(c, row)
   if (!role) return pageNotFound(c)
 
+  const siteOrigin = new URL(c.req.url).origin
   const document = markdownDocument({
     title: row.title,
     contentMd: row.content_md
   })
   const name = cleanPageFilename(row.title)
-  const imageKeys = siteImageKeys(document)
-  const embedKeys = siteEmbedKeys(document)
+  const imageKeys = siteImageKeys(document, siteOrigin)
+  const embedKeys = siteEmbedKeys(document, siteOrigin)
 
   if (imageKeys.length === 0 && embedKeys.length === 0) {
     return new Response(document, {
@@ -573,14 +601,19 @@ pageRoutes.get("/:id/download", async (c) => {
       await zip.addBinary(embedLink(embedEntries.get(key)!), object.body)
     }
     const markdown = rewriteSiteEmbedLinks(
-      rewriteSiteImageLinks(document, (key) => {
-        const entry = imageEntries.get(key)
-        return entry && includedImages.has(key) ? entry : null
-      }),
+      rewriteSiteImageLinks(
+        document,
+        (key) => {
+          const entry = imageEntries.get(key)
+          return entry && includedImages.has(key) ? entry : null
+        },
+        siteOrigin
+      ),
       (key) => {
         const entry = embedEntries.get(key)
         return entry && includedEmbeds.has(key) ? entry : null
-      }
+      },
+      siteOrigin
     )
     await zip.addText(`${name}.md`, markdown)
   })
@@ -1005,23 +1038,8 @@ pageRoutes.post("/:id/restore", async (c) => {
     }
   }
 
-  const rows = await listSubtreeDeletedRows(
-    db,
-    prefix,
-    page.id,
-    page.deleted_at
-  )
   const now = new Date().toISOString()
-  await db.batch([
-    ...restoreSubtree(db, prefix, page.id, page.deleted_at, now),
-    ...rows.flatMap((row) =>
-      indexPageStatements(db, prefix, {
-        id: row.id,
-        title: row.title,
-        contentText: row.content_text
-      })
-    )
-  ])
+  await restoreSubtreeWithFts(db, prefix, page.id, page.deleted_at, now)
   return c.json({ success: true })
 })
 

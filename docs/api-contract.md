@@ -41,8 +41,8 @@
 ## 一、通用约定
 
 - **鉴权**：全站登录后可见。除下列公开端点与 `/api/import/*` 外，所有 `/api/*` 都必须带会话 Cookie；未登录一律 `401 {"error":"Unauthorized"}`，且响应头 `Cache-Control: no-store`。`/api/import/*` 是插件专用入口，只认 `Authorization: Bearer <个人导入令牌>`，**不接受会话 Cookie**（见「导入（个人令牌）」）；`/api/read/*` 是外部连接器入口，只认 `Authorization: Bearer <接口令牌>`（`api_tokens.kind` 为 `read` 或 `write` 都行），同样不接受会话 Cookie，且与导入令牌互不通用（见「只读接口（只读令牌）」）；`/api/write/*` 只认 `Authorization: Bearer <kind = write 的接口令牌>`，会话 Cookie、`kind = read` 的令牌与导入令牌在这里一律 401（见「读写接口（读写令牌）」）；评论写端点（`POST /api/pages/:id/comments/preview`、`POST /api/pages/:id/comments`、`PUT /api/pages/:id/comments/:commentId`、`DELETE /api/pages/:id/comments/:commentId`）除会话 Cookie 外，亦支持 `Authorization: Bearer <kind = write 的接口令牌>` 并行鉴权（只认 write 令牌，见「评论」；列表接口仍仅限会话 Cookie）。
-  - 公开：`GET /api/health`、`GET /api/public`、`GET /api/setup/state`、`POST /api/setup`、`GET /api/auth/config`、`POST /api/auth/register`、`POST /api/auth/login`、`POST /api/auth/logout`、`POST /api/auth/refresh`、`POST /api/auth/password/forgot`、`POST /api/auth/password/verify`、`POST /api/auth/password/reset`、`POST /api/auth/email/verify`、`POST /api/auth/email/resend`、`POST /api/auth/2fa/verify`、`POST /api/auth/2fa/passkey/authenticate/options`、`POST /api/auth/2fa/passkey/authenticate/verify`、`POST /api/auth/2fa/email-otp/send-login`。
-  - 另有不在 `/api` 下的公开入口 `POST /_waker/execute`（waker 回调，靠 HMAC 签名自证，不认会话 Cookie，见「waker 回调」）。
+  - 公开：`GET /api/health`、`GET /api/public`、`GET /api/public/agent-guide`、`GET /api/openapi.json`、`GET /api/setup/state`、`POST /api/setup`、`GET /api/auth/config`、`POST /api/auth/register`、`POST /api/auth/login`、`POST /api/auth/logout`、`POST /api/auth/refresh`、`POST /api/auth/password/forgot`、`POST /api/auth/password/verify`、`POST /api/auth/password/reset`、`POST /api/auth/email/verify`、`POST /api/auth/email/resend`、`POST /api/auth/2fa/verify`、`POST /api/auth/2fa/passkey/authenticate/options`、`POST /api/auth/2fa/passkey/authenticate/verify`、`POST /api/auth/2fa/email-otp/send-login`、`POST /api/auth/passkey/login/options`、`POST /api/auth/passkey/login/verify`。
+  - 另有不在 `/api` 下的公开入口：`POST /_waker/execute`（waker 回调，靠 HMAC 签名自证，不认会话 Cookie，见「waker 回调」）与 `GET /manifest.webmanifest`（PWA 安装清单）。
 - **会话 Cookie**：名字 `ciki_session`，值为 32 字节随机不透明令牌（base64url）。属性：`HttpOnly; Secure; SameSite=Strict; Path=/; Max-Age=604800`（7 天，`refresh` 会滑动续期）。服务端只存令牌的 SHA-256，不存原值；登出、改密、管理员停用/拒绝都会删会话行，删行即吊销。
 - **空间可见性**：站点管理员可见全部空间；普通用户仅可见自己是成员的空间（`admin` / `editor` / `viewer`）。可见性过滤覆盖空间列表、页面树、页面直链、回收站与搜索；非成员访问空间/页面一律 404，不泄露存在性。页面写权限以空间角色为准：`editor` 及以上可写，`viewer` 只读。
 - **错误体**：`{"error": string, "code"?: string, "retryAfter"?: number}`。常用状态码：400 校验失败、401 未登录/凭证错、403 权限或审批、404 不存在、409 冲突、413 体积超限、422 无法处理的存量内容（如版本 JSON 渲染不了）、429 限流/锁定、500 服务端错误（不回显堆栈）。
@@ -67,6 +67,7 @@
 - `schema_v12`：为 `users` 表追加 `bio` 列（`TEXT NOT NULL DEFAULT ''`），支持作者主页与个人资料展示一句话简介。
 - `schema_v13`：为 `users` 表追加 `theme_style` 列（`TEXT NOT NULL DEFAULT 'nova'`），支持主题风格（Nova / 纸面 / 自然 / 墨纸 / Notion / 手绘）与用户账号绑定同步。
 - `schema_v14`：为 `passkey_credentials` 表追加 `name` 列（`TEXT NOT NULL DEFAULT ''`，存量行按创建时间顺序回填「Passkey 1」「Passkey 2」…），为 `user_2fa` 表追加 `totp_name` 列（`TEXT NOT NULL DEFAULT ''`，存量已启用 TOTP 回填「TOTP」），支撑 Passkey 与 TOTP 自定义命名、展示与改名。
+- `schema_v15`：新增 `content_ref_scan` 表（`content_hash TEXT PRIMARY KEY`、`file_keys TEXT NOT NULL`、`scanned_at TEXT NOT NULL`），用于缓存 R2 图片清理对历史版本内容对象的引用扫描结果。
 - 已是当前形态的库再点一次只显示 `skipped`（空操作）；升级中断后重跑结果一致（校验全只读、建表全幂等、账本收敛）。
 
 今后结构变化只在末尾追加新的 `schema_vN`（新表/新索引写进本条迁移自己的 sql，不改 `schema_v1` 基线清单），`schema_v1` 不得改名、改内容或调序。
@@ -112,24 +113,26 @@
 
 | 列                | 类型                       | 说明                                                                      |
 | ----------------- | -------------------------- | ------------------------------------------------------------------------- |
-| user_id           | TEXT PK                    |                                                                           |
+| user_id           | INTEGER PK                 |                                                                           |
 | totp_secret       | TEXT NULL                  | AES-GCM 密文，格式 `v1.<ivB64url>.<ctB64url>`，AAD = `ciki:totp:<userId>` |
 | totp_enabled      | INTEGER NOT NULL DEFAULT 0 |                                                                           |
+| totp_name         | TEXT NOT NULL DEFAULT ''   | `schema_v14` 追加；用户自定义 TOTP 名称                                   |
 | email_otp_enabled | INTEGER NOT NULL DEFAULT 0 | `schema_v1` 基线内；邮箱验证码作为第二因子的开关（端点见「2FA 管理」）    |
 | updated_at        | TEXT NOT NULL              |                                                                           |
 
 ### passkey_credentials
 
-| 列            | 类型                       | 说明           |
-| ------------- | -------------------------- | -------------- |
-| id            | INTEGER PK AUTOINCREMENT   | 内部整数 id    |
-| user_id       | INTEGER NOT NULL           | 索引           |
-| credential_id | TEXT NOT NULL              | 唯一索引       |
-| public_key    | TEXT NOT NULL              | base64         |
-| counter       | INTEGER NOT NULL DEFAULT 0 | 每次认证后更新 |
-| transports    | TEXT NOT NULL DEFAULT ''   | JSON 数组文本  |
-| created_at    | TEXT NOT NULL              |                |
-| last_used_at  | TEXT NULL                  |                |
+| 列            | 类型                       | 说明                                       |
+| ------------- | -------------------------- | ------------------------------------------ |
+| id            | INTEGER PK AUTOINCREMENT   | 内部整数 id                                |
+| user_id       | INTEGER NOT NULL           | 索引                                       |
+| credential_id | TEXT NOT NULL              | 唯一索引                                   |
+| public_key    | TEXT NOT NULL              | base64                                     |
+| counter       | INTEGER NOT NULL DEFAULT 0 | 每次认证后更新                             |
+| transports    | TEXT NOT NULL DEFAULT ''   | JSON 数组文本                              |
+| name          | TEXT NOT NULL DEFAULT ''   | `schema_v14` 追加；用户自定义 Passkey 名称 |
+| created_at    | TEXT NOT NULL              |                                            |
+| last_used_at  | TEXT NULL                  |                                            |
 
 passkey 是否可用由该用户是否有行推导，没有开关列。
 

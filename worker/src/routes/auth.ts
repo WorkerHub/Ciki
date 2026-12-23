@@ -30,6 +30,7 @@ import {
   deleteSessionByToken,
   findSession,
   readSessionToken,
+  restrictSession,
   rotateSession,
   setSessionCookie
 } from "../core/session"
@@ -513,8 +514,33 @@ authRoutes.post("/refresh", async (c) => {
     clearSessionCookie(c)
     return c.json({ error: "Session revoked" }, 401)
   }
+  // 强制 2FA 开启后，续期时同步重评当前用户是否已配置因子，防止存量会话无限续期绕过。
+  const require2fa = await getBooleanSetting(
+    c.env.DB,
+    prefix,
+    "require_2fa",
+    false
+  )
+  let needs2faSetup = session.restricted
+  if (require2fa && !session.restricted) {
+    const [totp, passkeys] = await Promise.all([
+      getTotp(c.env.DB, prefix, session.userId),
+      countPasskeys(c.env.DB, prefix, session.userId)
+    ])
+    const hasFactor =
+      Boolean(totp?.totp_enabled) ||
+      Boolean(totp?.email_otp_enabled) ||
+      passkeys > 0
+    if (!hasFactor) {
+      await restrictSession(c.env.DB, prefix, session.sessionId)
+      needs2faSetup = true
+    }
+  }
   setSessionCookie(c, next)
-  return c.json({ success: true })
+  return c.json({
+    success: true,
+    ...(needs2faSetup ? { needs2faSetup: true } : {})
+  })
 })
 
 // ── 无密码 Passkey 登录（可发现凭证 + 免账号登录） ─────────────────────────
@@ -932,8 +958,8 @@ authRoutes.post("/password/reset", async (c) => {
   const prefix = getTablePrefix(c.env)
   const db = c.env.DB
   const userId = await readPasswordResetToken(db, prefix, resetToken)
-  if (!userId) return invalidResetToken(c)
 
+  // 先过提交限流再回无效令牌，防止对无效 resetToken 无限制试探。
   const limit = await consumePasswordResetSubmitLimit(db, prefix, {
     userId,
     ip: clientIp(c)
@@ -948,6 +974,8 @@ authRoutes.post("/password/reset", async (c) => {
       429
     )
   }
+
+  if (!userId) return invalidResetToken(c)
 
   if (!newPassword || newPassword.length < 8) {
     return c.json(
