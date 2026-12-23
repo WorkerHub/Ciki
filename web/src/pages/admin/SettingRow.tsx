@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react"
+import { useState } from "react"
 import { useTranslation } from "react-i18next"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
@@ -59,10 +59,14 @@ export function SettingTextRow({
 }) {
   const { t } = useTranslation()
   const [draft, setDraft] = useState(value)
+  const [prevValue, setPrevValue] = useState(value)
 
-  useEffect(() => {
+  // 仅在外部 value prop 真正变化时同步草稿，避免挂载后的延迟 passive effect
+  // 覆盖用户（或测试里 user.clear）刚清空/输入的草稿。
+  if (prevValue !== value) {
+    setPrevValue(value)
     setDraft(value)
-  }, [value])
+  }
 
   const commit = () => {
     if (disabled) return
