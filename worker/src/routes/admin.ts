@@ -45,7 +45,7 @@ import {
   listSpacesForUser,
   updateSpaceMemberRole
 } from "../db/queries/spaces"
-import { hashPassword } from "../core/auth"
+import { hashPassword, MAX_PASSWORD_LENGTH } from "../core/auth"
 import {
   getAllSettings,
   getBooleanSetting,
@@ -223,6 +223,12 @@ adminRoutes.post("/users", async (c) => {
   if (password.length < 8) {
     return c.json({ error: "Password must be at least 8 characters" }, 400)
   }
+  if (password.length > MAX_PASSWORD_LENGTH) {
+    return c.json(
+      { error: `Password must be at most ${MAX_PASSWORD_LENGTH} characters` },
+      400
+    )
+  }
 
   const prefix = getTablePrefix(c.env)
   if (await findUserByEmail(c.env.DB, prefix, email)) {
@@ -329,6 +335,12 @@ adminRoutes.put("/users/:id", async (c) => {
   if (body.password !== undefined) {
     if (typeof body.password !== "string" || body.password.length < 8) {
       return c.json({ error: "Password must be at least 8 characters" }, 400)
+    }
+    if (body.password.length > MAX_PASSWORD_LENGTH) {
+      return c.json(
+        { error: `Password must be at most ${MAX_PASSWORD_LENGTH} characters` },
+        400
+      )
     }
     updates.password_hash = await hashPassword(body.password)
   }
@@ -781,6 +793,16 @@ adminRoutes.post("/settings/test-email", async (c) => {
   }
 
   const prefix = getTablePrefix(c.env)
+  const limit = await consumeCounter(c.env.DB, prefix, {
+    action: "test_email",
+    account: String(c.get("userId")),
+    ip: clientIp(c),
+    windowSeconds: 300
+  })
+  if (limit.count > 5) {
+    return c.json(rateLimitedJson(300, limit.windowStart), 429)
+  }
+
   const admin = await findUserById(c.env.DB, prefix, c.get("userId"))
   const language =
     parseEmailLanguage(body?.language) ??

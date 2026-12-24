@@ -1,5 +1,5 @@
 import { RotateCcw, Trash2 } from "lucide-react"
-import { lazy, Suspense, useEffect, useRef, useState } from "react"
+import { Suspense, useEffect, useRef, useState } from "react"
 import { useTranslation } from "react-i18next"
 import { toast } from "sonner"
 import {
@@ -21,6 +21,7 @@ import {
   DialogTitle
 } from "@/components/ui/dialog"
 import { ScrollArea } from "@/components/ui/scroll-area"
+import { LazyReadView } from "@/editor/LazyReadView"
 import {
   ApiError,
   describeApiError,
@@ -30,12 +31,6 @@ import {
   type RevisionSummary
 } from "@/lib/api"
 import { formatDateTime, formatRelative } from "@/lib/format"
-
-const ReadView = lazy(() =>
-  import("@/editor/ReadView").then((module) => ({
-    default: module.ReadView
-  }))
-)
 
 /** 删除成功的轻提示：浮在弹窗之上，约 3 秒自动消失，不占版面。 */
 const TOAST_DURATION = 3000
@@ -349,7 +344,7 @@ export function RevisionsDialog({
                         </div>
                       }
                     >
-                      <ReadView html={selected.contentHtml} />
+                      <LazyReadView html={selected.contentHtml} />
                     </Suspense>
                   </div>
                 </ScrollArea>

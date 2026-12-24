@@ -528,6 +528,34 @@ describe("管理面发送测试邮件与设置管理", () => {
     expect(stub.sent[0].subject).toBe("Ciki 测试邮件")
   })
 
+  it("高频发送测试邮件触发限流 → 429 RATE_LIMITED", async () => {
+    const { env } = await initializedContext()
+    const cookie = await adminSession(env)
+    await configureResend(env)
+    stub = stubResend()
+
+    for (let i = 0; i < 5; i += 1) {
+      const ok = await jsonRequest(
+        env,
+        "POST",
+        "/api/admin/settings/test-email",
+        { to: "user@example.test" },
+        cookie
+      )
+      expect(ok.status).toBe(200)
+    }
+
+    const blocked = await jsonRequest(
+      env,
+      "POST",
+      "/api/admin/settings/test-email",
+      { to: "user@example.test" },
+      cookie
+    )
+    expect(blocked.status).toBe(429)
+    expect(await blocked.json()).toMatchObject({ code: "RATE_LIMITED" })
+  })
+
   it("管理面保存配置后读回仍脱敏", async () => {
     const { env } = await initializedContext()
     const cookie = await adminSession(env)

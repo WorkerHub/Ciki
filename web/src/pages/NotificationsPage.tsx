@@ -3,19 +3,15 @@ import { Bell, CheckCheck, ChevronLeft, ChevronRight } from "lucide-react"
 import { useCallback, useEffect, useRef, useState } from "react"
 import { useTranslation } from "react-i18next"
 import { useNavigate } from "react-router"
-import { toast } from "sonner"
 import { UserAvatar } from "@/components/UserAvatar"
 import { Button } from "@/components/ui/button"
 import {
-  ApiError,
-  commentsApi,
   isNotificationRead,
   type NotificationDto,
-  notificationsApi,
-  pagesApi
+  notificationsApi
 } from "@/lib/api"
 import { formatRelative } from "@/lib/format"
-import { pagePath } from "@/lib/routes"
+import { navigateToNotificationTarget } from "@/lib/notification-nav"
 import { cn } from "@/lib/utils"
 import { useNotificationStore } from "@/stores/notifications"
 
@@ -72,40 +68,7 @@ export function NotificationsPage() {
       void markRead(item.id).catch(() => {})
     }
 
-    try {
-      const [_, commentList] = await Promise.all([
-        pagesApi.get(item.pageId),
-        commentsApi.list(item.pageId)
-      ])
-
-      let exists = false
-      for (const thread of commentList.threads) {
-        if (thread.id === item.commentId && !thread.deletedAt) {
-          exists = true
-          break
-        }
-        for (const reply of thread.replies) {
-          if (reply.id === item.commentId && !reply.deletedAt) {
-            exists = true
-            break
-          }
-        }
-        if (exists) break
-      }
-
-      if (!exists) {
-        toast(t("notifications.commentDeleted"))
-        return
-      }
-
-      navigate(`${pagePath(item.pageId)}#comment-${item.commentId}`)
-    } catch (err) {
-      if (err instanceof ApiError && err.status === 404) {
-        toast(t("notifications.pageDeleted"))
-        return
-      }
-      navigate(`${pagePath(item.pageId)}#comment-${item.commentId}`)
-    }
+    await navigateToNotificationTarget(item, { navigate, t })
   }
 
   async function handleMarkAllRead() {

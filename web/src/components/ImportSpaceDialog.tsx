@@ -6,7 +6,7 @@ import {
   FileArchive,
   Loader2
 } from "lucide-react"
-import { useRef, useState } from "react"
+import { useEffect, useRef, useState } from "react"
 import { useTranslation } from "react-i18next"
 import { useNavigate } from "react-router"
 import { Button } from "@/components/ui/button"
@@ -69,8 +69,18 @@ export function ImportSpaceDialog({
 
   const fileInputRef = useRef<HTMLInputElement | null>(null)
   const abortControllerRef = useRef<AbortController | null>(null)
+  const preflightSeqRef = useRef(0)
+
+  useEffect(
+    () => () => {
+      preflightSeqRef.current += 1
+      abortControllerRef.current?.abort()
+    },
+    []
+  )
 
   const reset = () => {
+    preflightSeqRef.current += 1
     if (abortControllerRef.current) {
       abortControllerRef.current.abort()
       abortControllerRef.current = null
@@ -88,6 +98,7 @@ export function ImportSpaceDialog({
   const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const selected = e.target.files?.[0]
     if (!selected) return
+    const seq = ++preflightSeqRef.current
     setFile(selected)
     setPhase("preflighting")
     setErrorMessage("")
@@ -97,13 +108,16 @@ export function ImportSpaceDialog({
         decompressZip(selected),
         calculateSha256(selected)
       ])
+      if (seq !== preflightSeqRef.current) return
       setEntries(unzipped)
       setSha256(hash)
 
       const result = await preflightSpaceArchive(unzipped, hash)
+      if (seq !== preflightSeqRef.current) return
       setPreflightResult(result)
       setPhase("preflight_result")
     } catch (err) {
+      if (seq !== preflightSeqRef.current) return
       setPhase("error")
       setErrorMessage(
         err instanceof Error ? err.message : t("space.import.errorDecompress")
@@ -164,7 +178,7 @@ export function ImportSpaceDialog({
     <Dialog
       open={open}
       onOpenChange={(v) => {
-        if (phase === "importing") return
+        if (phase === "importing" || phase === "preflighting") return
         if (!v) reset()
         onOpenChange(v)
       }}

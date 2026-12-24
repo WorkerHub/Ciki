@@ -54,6 +54,7 @@ import {
 import { indexPageStatements } from "../lib/fts"
 import { parseId, readJsonBody, readParentId, readSpaceId } from "../lib/http"
 import {
+  MAX_JSON_BYTES,
   PREVIEW_KEY_RE,
   SCENE_KEY_RE,
   sanitizePageHtml,
@@ -79,7 +80,12 @@ import {
   siteEmbedKeys,
   siteImageKeys
 } from "../lib/markdown-download"
-import { normalizePageInput, type PageContentResult } from "../lib/page-input"
+import {
+  checkOutputSize,
+  normalizePageInput,
+  utf8Length,
+  type PageContentResult
+} from "../lib/page-input"
 import { zipStream } from "../lib/zip-stream"
 import { createPage, savePageContent } from "../core/page-write"
 import { applyPageMove } from "../core/page-move"
@@ -677,13 +683,8 @@ pageRoutes.post("/", async (c) => {
   const parentId = parent.value
   if (parentId !== null) {
     const parentRow = await getPageRow(db, prefix, parentId)
-    if (!parentRow) {
-      return c.json(
-        { error: "Parent page is deleted", code: "PARENT_DELETED" },
-        409
-      )
-    }
-    // 先判权再判空间是否一致：非成员连“父页存在”都不能探测到。
+    // 先判存在性与成员归属再判软删：非成员与不存在统一 404，避免通过 409/404 差异探测父页存在性。
+    if (!parentRow) return pageNotFound(c)
     const role = await pageSpaceRole(c, parentRow)
     if (!role) return pageNotFound(c)
     if (!canEditPages(role)) return forbidden(c)
@@ -864,12 +865,26 @@ pageRoutes.post("/:id/canvas-preview", async (c) => {
     }
 
     const newJson = JSON.stringify(doc)
+    const jsonBytes = utf8Length(newJson)
+    if (jsonBytes > MAX_JSON_BYTES) {
+      const { status, body: errorBody } = badInput({
+        ok: false,
+        error: "Payload too large",
+        code: "PAYLOAD_TOO_LARGE",
+        limit: "MAX_JSON_BYTES",
+        limitBytes: MAX_JSON_BYTES,
+        actualBytes: jsonBytes
+      })
+      return c.json(errorBody, status)
+    }
+
     let safeHtml: string
+    let plainText: string
     let newMd: string
     try {
       const parsedDoc = parseTiptapDoc(doc)
       safeHtml = sanitizePageHtml(renderTiptapDoc(parsedDoc))
-      const plainText = toPlainText(docToPlainText(parsedDoc))
+      plainText = toPlainText(docToPlainText(parsedDoc))
       newMd = derivePageMarkdown(newJson, plainText)
     } catch (err) {
       return c.json(
@@ -879,6 +894,12 @@ pageRoutes.post("/:id/canvas-preview", async (c) => {
         },
         400
       )
+    }
+
+    const oversized = checkOutputSize(safeHtml, plainText, newMd)
+    if (oversized && !oversized.ok) {
+      const { status, body: errorBody } = badInput(oversized)
+      return c.json(errorBody, status)
     }
 
     const newHash = await hashContent(newJson)

@@ -591,7 +591,9 @@ function validateContent(
   if (typeof value.type !== "string") {
     throw new TiptapRenderError(`${path}.type must be a string`)
   }
-  const nodeType = docSchema.nodes[value.type]
+  const nodeType = Object.hasOwn(docSchema.nodes, value.type)
+    ? docSchema.nodes[value.type]
+    : undefined
   if (!nodeType) {
     throw new TiptapRenderError(`Unknown node type: ${value.type}`)
   }
@@ -657,7 +659,9 @@ function validateContent(
       if (!isPlainObject(mark) || typeof mark.type !== "string") {
         throw new TiptapRenderError(`${path}.marks[] must have a type`)
       }
-      const markType = docSchema.marks[mark.type]
+      const markType = Object.hasOwn(docSchema.marks, mark.type)
+        ? docSchema.marks[mark.type]
+        : undefined
       if (!markType) {
         throw new TiptapRenderError(`Unknown mark type: ${mark.type}`)
       }

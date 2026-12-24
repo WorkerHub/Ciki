@@ -55,45 +55,57 @@ export async function createSpace(
     })
   ])
   const id = inserted[0].meta.last_row_id
-  let slug: string
-  if (customSlug !== null) {
-    slug = customSlug
-  } else {
-    const usedSlugs = new Set(await listSpaceSlugs(db, prefix))
-    slug = uniqueSpaceSlug(options.name, id, (candidate) =>
-      usedSlugs.has(candidate)
-    )
-  }
+  const maxAttempts = customSlug !== null ? 1 : 4
+  let slug = ""
 
-  try {
-    await db.batch([
-      updateSpaceSlug(db, prefix, id, slug),
-      insertSpaceMember(db, prefix, {
-        space_id: id,
-        user_id: options.userId,
-        role: "admin",
-        created_at: now
-      })
-    ])
-  } catch (err) {
-    if (isSpaceSlugConflict(err)) {
+  for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
+    if (customSlug !== null) {
+      slug = customSlug
+    } else {
+      const usedSlugs = new Set(await listSpaceSlugs(db, prefix))
+      slug = uniqueSpaceSlug(options.name, id, (candidate) =>
+        usedSlugs.has(candidate)
+      )
+    }
+
+    try {
+      await db.batch([
+        updateSpaceSlug(db, prefix, id, slug),
+        insertSpaceMember(db, prefix, {
+          space_id: id,
+          user_id: options.userId,
+          role: "admin",
+          created_at: now
+        })
+      ])
+      return {
+        ok: true,
+        space: {
+          id,
+          slug,
+          name: options.name,
+          description,
+          is_default: 0,
+          created_by: options.userId,
+          created_at: now,
+          updated_at: now
+        }
+      }
+    } catch (err) {
+      if (isSpaceSlugConflict(err)) {
+        // 自动派生 slug 发生并发冲突时重新拉取已占用集合并换下一个后缀重试。
+        if (customSlug === null && attempt + 1 < maxAttempts) {
+          continue
+        }
+        await db.batch(deleteSpaceStatements(db, prefix, id)).catch(() => {})
+        return { ok: false, error: "SPACE_SLUG_TAKEN" }
+      }
+      // 非 slug 错误同样清理已插入的临时行，避免残留 tmp-* 孤儿空间。
       await db.batch(deleteSpaceStatements(db, prefix, id)).catch(() => {})
-      return { ok: false, error: "SPACE_SLUG_TAKEN" }
+      throw err
     }
-    throw err
   }
 
-  return {
-    ok: true,
-    space: {
-      id,
-      slug,
-      name: options.name,
-      description,
-      is_default: 0,
-      created_by: options.userId,
-      created_at: now,
-      updated_at: now
-    }
-  }
+  await db.batch(deleteSpaceStatements(db, prefix, id)).catch(() => {})
+  return { ok: false, error: "SPACE_SLUG_TAKEN" }
 }

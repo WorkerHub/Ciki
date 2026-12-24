@@ -33,9 +33,10 @@ function highlight(text: string, query: string) {
     .map((token) => token.trim())
     .filter(Boolean)
   if (!tokens.length) return text
+  // 单捕获组 split 后奇数位必然是命中词，避免复用带 /g 的正则 .test() 导致 lastIndex 漏标
   const pattern = new RegExp(`(${tokens.map(escapeRegExp).join("|")})`, "gi")
   return text.split(pattern).map((part, index) =>
-    pattern.test(part) ? (
+    index % 2 === 1 ? (
       <mark
         // biome-ignore lint/suspicious/noArrayIndexKey: 片段本身没有稳定 id
         key={index}
