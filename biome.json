@@ -5,6 +5,7 @@
       "**",
       "!**/node_modules",
       "!**/dist",
+      "!**/.cloudflare",
       "!**/.wrangler",
       "!**/web/public",
       "!worker/src/waker",

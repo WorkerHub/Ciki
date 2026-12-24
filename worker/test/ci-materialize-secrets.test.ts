@@ -1,7 +1,8 @@
 /**
- * 部署前置脚本的端到端测试：在临时目录里复制一份真实脚本 + wrangler.toml 再跑，
- * 不碰仓库里的文件。覆盖"缺键 / 空值 / 模板值 / 占位符残留 / 非法前缀一律中止
- * 且不留半成品"，以及三态注入、secrets.json 的 0600 与"日志不含任何值"。
+ * 部署前置脚本的端到端测试：在临时目录里复制真实脚本再跑，不碰仓库里的文件。
+ * 覆盖"缺键 / 空值 / 模板值 / 非法前缀一律中止且不留半成品"、secrets.json 的 0600、
+ * "日志不含任何值"、可选 WAKER_SIGNING_KEY 与 D1_READ_API_TOKEN 替换，以及
+ * `worker/cloudflare.config.ts` 的环境变量解析。
  */
 import { spawnSync } from "node:child_process"
 import {
@@ -9,8 +10,7 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
-  statSync,
-  writeFileSync
+  statSync
 } from "node:fs"
 import { tmpdir } from "node:os"
 import path from "node:path"
@@ -20,10 +20,6 @@ import { describe, expect, it } from "vitest"
 const repoRoot = fileURLToPath(new URL("../..", import.meta.url))
 const scriptName = "materialize-secrets.mjs"
 const resolverName = "resolve-table-prefix.mjs"
-const wranglerToml = readFileSync(
-  path.join(repoRoot, "worker", "wrangler.toml"),
-  "utf8"
-)
 
 const VALID_ENV = {
   ENCRYPTION_KEY: "BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc=",
@@ -34,11 +30,10 @@ const VALID_ENV = {
   D1_DATABASE_NAME: "workerhub"
 }
 
-/** 建一个"仓库副本"：scripts/ 下两个真实脚本 + worker/wrangler.toml。 */
-function makeSandbox(toml = wranglerToml) {
+/** 建一个"仓库副本"：scripts/ 下两个真实脚本。 */
+function makeSandbox() {
   const dir = mkdtempSync(path.join(tmpdir(), "ciki-materialize-"))
   mkdirSync(path.join(dir, "scripts"))
-  mkdirSync(path.join(dir, "worker"))
   copyFileSync(
     path.join(repoRoot, "scripts", resolverName),
     path.join(dir, "scripts", resolverName)
@@ -47,7 +42,6 @@ function makeSandbox(toml = wranglerToml) {
     path.join(repoRoot, "scripts", scriptName),
     path.join(dir, "scripts", scriptName)
   )
-  writeFileSync(path.join(dir, "worker", "wrangler.toml"), toml)
   return dir
 }
 
@@ -56,10 +50,9 @@ type RunResult = {
   stdout: string
   stderr: string
   secretsPath: string
-  toml: string
 }
 
-/** 跑一次脚本，返回退出码、输出、secrets.json 位置与跑完后的 toml。 */
+/** 跑一次脚本，返回退出码、输出与 secrets.json 位置。 */
 function runScript(
   dir: string,
   env: Record<string, string | undefined>
@@ -81,8 +74,7 @@ function runScript(
     status: res.status,
     stdout: res.stdout,
     stderr: res.stderr,
-    secretsPath: path.join(runnerTemp, "secrets.json"),
-    toml: readFileSync(path.join(dir, "worker", "wrangler.toml"), "utf8")
+    secretsPath: path.join(runnerTemp, "secrets.json")
   }
 }
 
@@ -95,16 +87,13 @@ function exists(filePath: string): boolean {
   }
 }
 
-const varsBlock = (toml: string) =>
-  toml.match(/\[vars\]\nTABLE_PREFIX = (.*)\n/)?.[1]
-
-describe("materialize-secrets：三态注入与落盘", () => {
-  it("未设置 TABLE_PREFIX → 注入 ciki，secrets.json 为 0600 且含运行时五项", () => {
+describe("materialize-secrets：三态校验与落盘", () => {
+  it("未设置 TABLE_PREFIX → 解析为 ciki，secrets.json 为 0600 且含运行时五项", () => {
     const dir = makeSandbox()
     const res = runScript(dir, VALID_ENV)
 
     expect(res.status).toBe(0)
-    expect(varsBlock(res.toml)).toBe('"ciki"')
+    expect(res.stdout).toContain('TABLE_PREFIX="ciki"')
     expect(exists(res.secretsPath)).toBe(true)
     expect(statSync(res.secretsPath).mode & 0o777).toBe(0o600)
     // 加密钥/setup 令牌 + D1 REST API 取体积要用的令牌与账号/库 ID。
@@ -117,47 +106,33 @@ describe("materialize-secrets：三态注入与落盘", () => {
       "CLOUDFLARE_ACCOUNT_ID",
       "D1_DATABASE_ID"
     ])
-    // 占位符全部被替换，且不再有残留
-    expect(res.toml).not.toContain("_PLACEHOLDER")
-    expect(res.toml).toContain('account_id = "acct-unit-test"')
   })
 
-  it("TABLE_PREFIX 为空串 → 注入 ciki（与未设置等价）", () => {
+  it("TABLE_PREFIX 为空串 → 解析为 ciki（与未设置等价）", () => {
     const res = runScript(makeSandbox(), { ...VALID_ENV, TABLE_PREFIX: "" })
 
     expect(res.status).toBe(0)
-    expect(varsBlock(res.toml)).toBe('"ciki"')
+    expect(res.stdout).toContain('TABLE_PREFIX="ciki"')
   })
 
-  it("TABLE_PREFIX=none → 注入空串（无前缀）", () => {
+  it("TABLE_PREFIX=none → 解析为空串（无前缀）", () => {
     const res = runScript(makeSandbox(), {
       ...VALID_ENV,
       TABLE_PREFIX: "none"
     })
 
     expect(res.status).toBe(0)
-    expect(varsBlock(res.toml)).toBe('""')
+    expect(res.stdout).toContain('TABLE_PREFIX=""')
   })
 
-  it("自定义前缀原样注入", () => {
+  it("自定义前缀原样通过校验", () => {
     const res = runScript(makeSandbox(), {
       ...VALID_ENV,
       TABLE_PREFIX: "wiki"
     })
 
     expect(res.status).toBe(0)
-    expect(varsBlock(res.toml)).toBe('"wiki"')
-  })
-
-  it("重复跑不会叠加 [vars] 段", () => {
-    const dir = makeSandbox()
-    runScript(dir, { ...VALID_ENV, TABLE_PREFIX: "wiki" })
-    const res = runScript(dir, { ...VALID_ENV, TABLE_PREFIX: "wiki" })
-
-    expect(res.status).toBe(0)
-    // 只数真正的段头行；文件末尾的注释里也出现过 "[vars]" 字样。
-    expect(res.toml.match(/^\[vars\]$/gm)).toHaveLength(1)
-    expect(varsBlock(res.toml)).toBe('"wiki"')
+    expect(res.stdout).toContain('TABLE_PREFIX="wiki"')
   })
 
   it("日志只含键名与非机密前缀，不含任何配置值", () => {
@@ -242,7 +217,7 @@ describe("materialize-secrets：不合格配置一律中止且不留半成品", 
     }
   })
 
-  it("非法前缀（2026 / ci-ki）→ 退出 1、不改 wrangler.toml、不生成 secrets.json", () => {
+  it("非法前缀（2026 / ci-ki）→ 退出 1、不生成 secrets.json", () => {
     for (const badPrefix of ["2026", "ci-ki"]) {
       const dir = makeSandbox()
       const res = runScript(dir, {
@@ -251,27 +226,16 @@ describe("materialize-secrets：不合格配置一律中止且不留半成品", 
       })
 
       expect(res.status).toBe(1)
-      expect(res.toml).toBe(wranglerToml)
       expect(exists(res.secretsPath)).toBe(false)
     }
   })
-
-  it("wrangler.toml 残留占位符时先中止，绝不先生成 secrets.json", () => {
-    const withLeftover = `${wranglerToml}\n# fixture\nSOMETHING_PLACEHOLDER = "x"\n`
-    const res = runScript(makeSandbox(withLeftover), VALID_ENV)
-
-    expect(res.status).toBe(1)
-    expect(res.stderr).toContain("占位符")
-    expect(exists(res.secretsPath)).toBe(false)
-    expect(res.toml).toBe(withLeftover)
-  })
 })
 
-describe("materialize-secrets：可选的 WAKER_SIGNING_KEY", () => {
+describe("materialize-secrets：可选的 WAKER_SIGNING_KEY 与 D1_READ_API_TOKEN", () => {
   const secretKeys = (secretsPath: string): string[] =>
     Object.keys(JSON.parse(readFileSync(secretsPath, "utf8")))
 
-  it("未配置 → 不写进 secrets.json，部署照常成功并说明走 Cron", () => {
+  it("未配置 → 不写进 secrets.json，部署照常成功", () => {
     const res = runScript(makeSandbox(), VALID_ENV)
 
     expect(res.status).toBe(0)
@@ -313,7 +277,6 @@ describe("materialize-secrets：可选的 WAKER_SIGNING_KEY", () => {
   })
 
   it("false（显式关闭）→ 是合法值：照常写进 secrets.json 且部署不中止", () => {
-    // 运行时要看到这个字面值才知道该停；不写就等于回到未配置、Cron 照跑。
     const res = runScript(makeSandbox(), {
       ...VALID_ENV,
       WAKER_SIGNING_KEY: "false"
@@ -344,5 +307,75 @@ describe("materialize-secrets：可选的 WAKER_SIGNING_KEY", () => {
     expect(res.stdout + res.stderr).not.toContain(
       VALID_ENV.CLOUDFLARE_API_TOKEN
     )
+  })
+})
+
+describe("cloudflare.config.ts：环境变量绑定解析", () => {
+  it("正确读取 accountId、D1、R2、TABLE_PREFIX 三态与 APP_VERSION，且忽略占位符", async () => {
+    const configMod = await import("../cloudflare.config")
+    const evalConfig = configMod.default as unknown as (ctx: {
+      isPreview: boolean
+      mode: string | undefined
+    }) => {
+      accountId?: string
+      worker: {
+        name: string
+        env: Record<string, Record<string, unknown> | undefined>
+      }
+    }
+
+    const saved = { ...process.env }
+    try {
+      process.env.CLOUDFLARE_ACCOUNT_ID = "acct-prod"
+      process.env.D1_DATABASE_ID = "db-prod-id"
+      process.env.D1_DATABASE_NAME = "workerhub"
+      process.env.TABLE_PREFIX = "none"
+      process.env.APP_VERSION = "v1.2.3"
+
+      const prod = evalConfig({ isPreview: false, mode: "production" })
+      expect(prod.accountId).toBe("acct-prod")
+      expect(prod.worker.name).toBe("ciki")
+      expect(prod.worker.env.DB).toEqual({
+        type: "d1",
+        name: "workerhub",
+        id: "db-prod-id"
+      })
+      expect(prod.worker.env.R2).toEqual({ type: "r2", name: "ciki-assets" })
+      expect(prod.worker.env.CONTENT).toEqual({
+        type: "r2",
+        name: "ciki-content"
+      })
+      expect(prod.worker.env.TABLE_PREFIX).toEqual({ type: "text", value: "" })
+      expect(prod.worker.env.APP_VERSION).toEqual({
+        type: "text",
+        value: "v1.2.3"
+      })
+
+      process.env.CLOUDFLARE_ACCOUNT_ID = "CLOUDFLARE_ACCOUNT_ID_PLACEHOLDER"
+      process.env.D1_DATABASE_ID = "D1_DATABASE_ID_PLACEHOLDER"
+      delete process.env.D1_DATABASE_NAME
+      delete process.env.TABLE_PREFIX
+      delete process.env.APP_VERSION
+
+      const local = evalConfig({ isPreview: false, mode: undefined })
+      expect(local.accountId).toBeUndefined()
+      expect(local.worker.env.DB).toEqual({ type: "d1", name: "ciki-local" })
+      expect(local.worker.env.TABLE_PREFIX).toEqual({
+        type: "text",
+        value: "ciki"
+      })
+      expect(local.worker.env.APP_VERSION).toBeUndefined()
+    } finally {
+      for (const key of [
+        "CLOUDFLARE_ACCOUNT_ID",
+        "D1_DATABASE_ID",
+        "D1_DATABASE_NAME",
+        "TABLE_PREFIX",
+        "APP_VERSION"
+      ]) {
+        if (saved[key] === undefined) delete process.env[key]
+        else process.env[key] = saved[key]
+      }
+    }
   })
 })

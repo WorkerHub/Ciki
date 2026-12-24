@@ -1,21 +1,20 @@
-// 部署前置：把仓库/组织级配置翻成两样东西——
-//   1. $RUNNER_TEMP/secrets.json（0600），交给 `wrangler deploy --secrets-file`
-//   2. 已解析的 worker/wrangler.toml（占位符替换 + 注入 [vars] TABLE_PREFIX）
+// 部署前置：校验仓库/组织级配置并生成 $RUNNER_TEMP/secrets.json（0600），
+// 交给 `cf deploy --secrets-file`。
+//
+// `worker/cloudflare.config.ts` 直接按环境变量读取 CLOUDFLARE_ACCOUNT_ID、
+// D1_DATABASE_ID、D1_DATABASE_NAME、TABLE_PREFIX 与 APP_VERSION，不再需要
+// 像旧版 wrangler.toml 那样在部署前就地替换占位符。
 //
 // 规则（规格 §7）：真实值只来自 GitHub Actions 的 secrets / vars，绝不进仓库、
-// 绝不打印；任何一键缺失或仍是占位值，立即中止并点名是哪一把——绝不用空值或
-// 占位值顶替。CLOUDFLARE_API_TOKEN / CLOUDFLARE_ACCOUNT_ID / D1_DATABASE_ID 走
-// secrets（GitHub 自动掩码，无需 add-mask），D1_DATABASE_NAME 保持 Variable 明文。
+// 绝不打印；任何一键缺失、仍是占位值或格式非法，立即中止并点名是哪一把——绝不用
+// 空值或占位值顶替。CLOUDFLARE_API_TOKEN / CLOUDFLARE_ACCOUNT_ID / D1_DATABASE_ID
+// 走 secrets（GitHub 自动掩码，无需 add-mask），D1_DATABASE_NAME 保持 Variable 明文。
 //
 // 这三把同时也是 **Worker 运行时**要用的：`GET /api/admin/storage` 走 Cloudflare
 // D1 REST API 取库体积（D1 拒绝 PRAGMA page_count），需要令牌与账号/库 ID；
-// 所以它们除了解析 wrangler.toml，也会写进 secrets.json 由 `wrangler deploy
-// --secrets-file` 上传为 Worker secret。不新增 secret 名、不新增必填项。
-//
-// 写入顺序：先把两样东西在内存里算好并校验完（含 wrangler.toml 的占位符残留
-// 检查），再落盘——任何一处不合格都不留半成品。
-import { readFileSync, rmSync, writeFileSync } from "node:fs"
-import { fileURLToPath } from "node:url"
+// 所以它们也会写进 secrets.json 由 `cf deploy --secrets-file` 上传为 Worker secret。
+// 不新增 secret 名、不新增必填项。
+import { rmSync, writeFileSync } from "node:fs"
 import { isUsablePrefix, resolveForCi } from "./resolve-table-prefix.mjs"
 
 if (!process.env.RUNNER_TEMP) {
@@ -101,50 +100,21 @@ for (const [name, where] of REQUIRED) {
 }
 if (problems.length > 0) {
   for (const line of problems) console.error(line)
-  console.error(
-    "配置不全，已中止：不会生成 secrets.json，也不会改动 wrangler.toml。"
-  )
+  console.error("配置不全，已中止：不会生成 secrets.json。")
   process.exit(1)
 }
 
-// ─── 1. TABLE_PREFIX 三态 ───────────────────────────────────────────────────
+// ─── 1. TABLE_PREFIX 三态校验 ───────────────────────────────────────────────
 const tablePrefix = resolveForCi(process.env.TABLE_PREFIX)
 if (!isUsablePrefix(tablePrefix)) {
   console.error(
     `TABLE_PREFIX 非法（空值表示无前缀；非空时须以字母或下划线开头，其后只允许字母、数字、下划线）：${JSON.stringify(tablePrefix)}。请修正 GitHub Variables 中的 TABLE_PREFIX。`
   )
-  console.error("已中止：不会生成 secrets.json，也不会改动 wrangler.toml。")
+  console.error("已中止：不会生成 secrets.json。")
   process.exit(1)
 }
 
-// ─── 2. wrangler.toml 占位符替换（仍在内存里，先不落盘）────────────────────
-const wranglerPath = fileURLToPath(
-  new URL("../worker/wrangler.toml", import.meta.url)
-)
-let toml = readFileSync(wranglerPath, "utf8")
-
-const replacements = {
-  CLOUDFLARE_ACCOUNT_ID_PLACEHOLDER: config.CLOUDFLARE_ACCOUNT_ID,
-  D1_DATABASE_NAME_PLACEHOLDER: config.D1_DATABASE_NAME,
-  D1_DATABASE_ID_PLACEHOLDER: config.D1_DATABASE_ID
-}
-for (const [placeholder, value] of Object.entries(replacements)) {
-  toml = toml.replaceAll(placeholder, value)
-}
-
-// 本地重复跑本脚本时去掉上一次追加的 [vars]，避免叠加。
-toml = toml.replace(/\n\[vars\]\nTABLE_PREFIX = .*\n?$/, "")
-if (!toml.endsWith("\n")) toml += "\n"
-toml += `\n[vars]\nTABLE_PREFIX = ${JSON.stringify(tablePrefix)}\n`
-
-if (toml.includes("_PLACEHOLDER")) {
-  console.error(
-    "wrangler.toml 仍残留未替换的占位符，已中止：不会生成 secrets.json，也不会部署。"
-  )
-  process.exit(1)
-}
-
-// ─── 3. 落盘：secrets.json（0600）+ wrangler.toml ───────────────────────────
+// ─── 2. 落盘：secrets.json（0600）──────────────────────────────────────────
 const secrets = {}
 for (const key of SECRET_KEYS) secrets[key] = config[key]
 
@@ -169,7 +139,7 @@ for (const name of OPTIONAL_SECRET_KEYS) {
   const value = typeof raw === "string" ? raw.trim() : ""
   if (value === "" || isPlaceholder(value)) {
     console.log(
-      `${name}: 未配置（wrangler.toml 默认 crons = []，不自动触发；如需内置 Cron 请在 wrangler.toml 配置 crons）`
+      `${name}: 未配置（cloudflare.config.ts 默认 triggers = []，不自动触发；如需内置 Cron 请在 cloudflare.config.ts 配置 triggers.scheduled）`
     )
     continue
   }
@@ -188,12 +158,11 @@ const secretsPath = `${process.env.RUNNER_TEMP}/secrets.json`
 // mode 只在创建时生效，先删掉可能残留的旧文件，保证 0600 真正落实。
 rmSync(secretsPath, { force: true })
 writeFileSync(secretsPath, JSON.stringify(secrets), { mode: 0o600 })
-writeFileSync(wranglerPath, toml)
 
 // 日志只暴露键名与非机密的表前缀，绝不打印任何密钥/资源 ID 的值。
 console.log(
   `secrets.json 已写入（${SECRET_KEYS.length + optional.length} 把：${[...SECRET_KEYS, ...optional].join(", ")}，权限 0600）`
 )
 console.log(
-  `wrangler.toml 已解析（已注入 account_id / D1 名称与 ID；TABLE_PREFIX=${JSON.stringify(tablePrefix)}）`
+  `部署配置已校验（TABLE_PREFIX=${JSON.stringify(tablePrefix)}，由 worker/cloudflare.config.ts 注入）`
 )

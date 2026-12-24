@@ -18,7 +18,7 @@ jobs:
     name: Validate
     runs-on: ubuntu-latest
     env:
-      WRANGLER_SEND_METRICS: "false"
+      CF_SEND_TELEMETRY: "false"
     steps:
       - uses: actions/checkout@v7
 
@@ -50,7 +50,7 @@ jobs:
       - name: Test
         run: pnpm test
 
-      # 部署前最后一道配置校验：wrangler.toml 的三类绑定（D1 / R2 / 静态资源）
-      # 能否解析、Worker 能否打包。-dry-run 不联网部署、不写任何线上资源。
+      # 部署前最后一道配置校验：cloudflare.config.ts 的三类绑定（D1 / R2 / 静态资源）
+      # 能否解析、Worker 能否打包。--dry-run 不联网部署、不写任何线上资源。
       - name: Check deploy config
         run: pnpm check:deploy

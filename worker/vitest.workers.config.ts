@@ -21,32 +21,13 @@
  * - `xss`：纯 CJS 包，默认导出拿得到、具名导出（`FilterXSS` / `escapeAttrValue`）
  *   拿不到，需要用 Vitest 的 SSR 依赖预打包补上具名导出。
  */
-import { readFileSync } from "node:fs"
 import path from "node:path"
 import { cloudflareTest } from "@cloudflare/vitest-plugin"
 import { defineConfig } from "vitest/config"
-
-/** 从 wrangler.toml 取运行时兼容性设置（与线上同一份，不复制第二份）。 */
-function wranglerRuntime(): {
-  compatibilityDate: string
-  compatibilityFlags: string[]
-} {
-  const toml = readFileSync(
-    path.resolve(import.meta.dirname, "wrangler.toml"),
-    "utf8"
-  )
-  const date = /^compatibility_date\s*=\s*"([^"]+)"/m.exec(toml)?.[1]
-  const rawFlags = /^compatibility_flags\s*=\s*\[([^\]]*)\]/m.exec(toml)?.[1]
-  if (!date || rawFlags === undefined) {
-    throw new Error(
-      "vitest.workers.config.ts: wrangler.toml 里找不到 compatibility_date / compatibility_flags"
-    )
-  }
-  const compatibilityFlags = [...rawFlags.matchAll(/"([^"]*)"/g)].map(
-    (match) => match[1]
-  )
-  return { compatibilityDate: date, compatibilityFlags }
-}
+import {
+  WORKER_COMPATIBILITY_DATE,
+  WORKER_COMPATIBILITY_FLAGS
+} from "./cloudflare.config.ts"
 
 const vmShim = path.resolve(import.meta.dirname, "test/workers/node-vm-shim.ts")
 
@@ -54,7 +35,8 @@ export default defineConfig({
   plugins: [
     cloudflareTest({
       miniflare: {
-        ...wranglerRuntime(),
+        compatibilityDate: WORKER_COMPATIBILITY_DATE,
+        compatibilityFlags: WORKER_COMPATIBILITY_FLAGS,
         // 唯一一处本地绑定：username 唯一索引的报错分类必须在真实 D1 上验
         // （#92 A：Node 侧喂手写错误串，盖住了 workerd 追加的 `(extended: …)`）。
         // 仍只走本地 Miniflare，不连远端（remoteBindings: false）。
