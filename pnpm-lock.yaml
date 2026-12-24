@@ -427,8 +427,8 @@ importers:
         specifier: ^5.0.0
         version: 5.0.4
       marked:
-        specifier: 18.3.0
-        version: 18.3.0
+        specifier: 18.4.2
+        version: 18.4.2
       otpauth:
         specifier: ^9.6.0
         version: 9.6.0
@@ -4401,8 +4401,8 @@ packages:
     engines: {node: '>= 20'}
     hasBin: true
 
-  marked@18.3.0:
-    resolution: {integrity: sha512-ed8zmPXlBb3UfGXN5iHMQyMhFpdqLgoV5umUXx/Q1R+FW3q8VpqpyoKUwlENL9appo2UMvNLURDVaT3AMOryGA==}
+  marked@18.4.2:
+    resolution: {integrity: sha512-EHujIgGWudiac7qfNcbxZNaxyQej0dGsZhcxGzbnO4HeqaAntrvOnVE5RGrDRMMLjnmooblSINei/xD05Ma0wQ==}
     engines: {node: '>= 20'}
     hasBin: true
 
@@ -9390,7 +9390,7 @@ snapshots:
 
   marked@16.4.2: {}
 
-  marked@18.3.0: {}
+  marked@18.4.2: {}
 
   mdast-util-to-hast@13.2.1:
     dependencies:
