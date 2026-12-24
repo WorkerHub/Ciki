@@ -43,7 +43,7 @@ import {
   deleteUserSessions,
   listUserSessions
 } from "../core/session"
-import { hashPassword, verifyPassword } from "../core/auth"
+import { hashPassword, MAX_PASSWORD_LENGTH, verifyPassword } from "../core/auth"
 import { consumeCounter } from "../core/counters"
 import {
   issueImportToken,
@@ -327,6 +327,12 @@ meRoutes.put("/password", async (c) => {
   if (newPassword.length < 8) {
     return c.json({ error: "Password must be at least 8 characters" }, 400)
   }
+  if (newPassword.length > MAX_PASSWORD_LENGTH) {
+    return c.json(
+      { error: `Password must be at most ${MAX_PASSWORD_LENGTH} characters` },
+      400
+    )
+  }
 
   const prefix = getTablePrefix(c.env)
   const userId = c.get("userId")
@@ -342,7 +348,10 @@ meRoutes.put("/password", async (c) => {
 
   const user = await findUserById(c.env.DB, prefix, userId)
   if (!user) return c.json({ error: "User not found" }, 404)
-  if (!(await verifyPassword(currentPassword, user.password_hash))) {
+  if (
+    currentPassword.length > MAX_PASSWORD_LENGTH ||
+    !(await verifyPassword(currentPassword, user.password_hash))
+  ) {
     return c.json({ error: "Current password is incorrect" }, 403)
   }
 

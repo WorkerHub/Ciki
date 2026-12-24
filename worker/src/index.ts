@@ -34,6 +34,62 @@ import { CALLBACK_MOUNT_PATH } from "./waker"
 
 export const app = new Hono<HonoEnv>()
 
+const MUTATION_METHODS = new Set(["POST", "PUT", "PATCH", "DELETE"])
+
+function isTokenOrSetupPath(path: string): boolean {
+  return (
+    path === "/api/setup" ||
+    path.startsWith("/api/setup/") ||
+    path === "/api/import" ||
+    path.startsWith("/api/import/") ||
+    path === "/api/read" ||
+    path.startsWith("/api/read/") ||
+    path === "/api/write" ||
+    path.startsWith("/api/write/")
+  )
+}
+
+// 全站响应安全头：补齐防 MIME 嗅探、Referrer 泄漏和点击劫持默认头。
+// embed 路由需在同源 iframe 中加载，使用 SAMEORIGIN；若响应自带 frame-ancestors 则跳过 X-Frame-Options。
+app.use("*", async (c, next) => {
+  await next()
+  const path = new URL(c.req.url).pathname
+  const existingCsp = c.res.headers.get("content-security-policy") ?? ""
+  const hasFrameAncestors = existingCsp
+    .toLowerCase()
+    .includes("frame-ancestors")
+  const updates: Array<[string, string]> = []
+  if (!c.res.headers.has("x-content-type-options")) {
+    updates.push(["X-Content-Type-Options", "nosniff"])
+  }
+  if (!c.res.headers.has("referrer-policy")) {
+    updates.push(["Referrer-Policy", "strict-origin-when-cross-origin"])
+  }
+  if (!c.res.headers.has("x-frame-options") && !hasFrameAncestors) {
+    updates.push([
+      "X-Frame-Options",
+      path.startsWith("/api/files/embeds/") ? "SAMEORIGIN" : "DENY"
+    ])
+  }
+  if (updates.length > 0) {
+    try {
+      for (const [k, v] of updates) {
+        c.res.headers.set(k, v)
+      }
+    } catch {
+      const headers = new Headers(c.res.headers)
+      for (const [k, v] of updates) {
+        headers.set(k, v)
+      }
+      c.res = new Response(c.res.body, {
+        status: c.res.status,
+        statusText: c.res.statusText,
+        headers
+      })
+    }
+  }
+})
+
 // 前缀是拼进 SQL 标识符的配置，非法即全站 fail closed：宁可 500，也不拿畸形
 // 前缀建表/查表。日志只说明原因，不回显配置值。
 app.use("*", async (c, next) => {
@@ -52,6 +108,37 @@ app.use("/api/*", async (c, next) => {
   if (!isEncryptionKeyUsable(c.env.ENCRYPTION_KEY)) {
     console.error("ENCRYPTION_KEY 缺失、仍是占位值，或不是 32 字节 base64/hex")
     return c.json({ error: "Server misconfigured" }, 500)
+  }
+  await next()
+})
+
+// CSRF 纵深校验：浏览器向非 Bearer 的 /api/* 写操作发出请求时，
+// 若携带 Origin 或 Sec-Fetch-Site 头，则必须为同源（SameSite=Strict 之上的二次防线）。
+app.use("/api/*", async (c, next) => {
+  if (MUTATION_METHODS.has(c.req.method.toUpperCase())) {
+    const url = new URL(c.req.url)
+    if (
+      !isTokenOrSetupPath(url.pathname) &&
+      c.req.header("authorization") === undefined
+    ) {
+      const origin = c.req.header("origin")
+      if (origin && origin !== url.origin) {
+        return c.json(
+          { error: "Cross-origin request rejected", code: "CSRF_REJECTED" },
+          403
+        )
+      }
+      const fetchSite = c.req.header("sec-fetch-site")
+      if (fetchSite) {
+        const normalized = fetchSite.trim().toLowerCase()
+        if (normalized !== "same-origin" && normalized !== "none") {
+          return c.json(
+            { error: "Cross-origin request rejected", code: "CSRF_REJECTED" },
+            403
+          )
+        }
+      }
+    }
   }
   await next()
 })

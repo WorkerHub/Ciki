@@ -448,4 +448,62 @@ describe("外部 JSON 字段类型校验", () => {
     })
     expect(verify.status).toBe(400)
   })
+
+  it("超长密码（>256 字符）在注册/登录/改密被快速拒绝，登出 Cookie 携带 Secure/SameSite", async () => {
+    const { env } = await initializedContext()
+    const tooLong = "a".repeat(257)
+
+    const reg = await jsonRequest(env, "POST", "/api/auth/register", {
+      email: "long@example.com",
+      password: tooLong
+    })
+    expect(reg.status).toBe(400)
+
+    const admin = await adminSession(env)
+    const login = await jsonRequest(env, "POST", "/api/auth/login", {
+      email: "admin@example.com",
+      password: tooLong
+    })
+    expect(login.status).toBe(401)
+
+    const chg = await jsonRequest(
+      env,
+      "PUT",
+      "/api/me/password",
+      { currentPassword: tooLong, newPassword: "New-Password-123" },
+      admin
+    )
+    expect(chg.status).toBe(403)
+
+    const logout = await jsonRequest(
+      env,
+      "POST",
+      "/api/auth/logout",
+      undefined,
+      admin
+    )
+    expect(logout.status).toBe(200)
+    const setCookie = logout.headers.get("set-cookie") ?? ""
+    expect(setCookie).toContain("Secure")
+    expect(setCookie).toContain("SameSite=Strict")
+
+    // 原型键（如 toString）不能绕过 TipTap 节点类型校验
+    const admin2 = await loginAs(env, "admin@example.com")
+    const protoPage = await jsonRequest(
+      env,
+      "POST",
+      "/api/pages",
+      {
+        title: "原型键测试",
+        contentJson: JSON.stringify({
+          type: "doc",
+          content: [{ type: "toString" }]
+        }),
+        contentHtml: "<p>test</p>",
+        contentText: "test"
+      },
+      admin2
+    )
+    expect(protoPage.status).toBe(400)
+  })
 })

@@ -685,8 +685,11 @@ export function PageEdit() {
     const nextHandoff = pageId !== null ? peekEditHandoff(pageId) : null
     setTrackedPageId(pageId)
     setHandoff(nextHandoff)
-    fromReadHighlightRef.current = Boolean(nextHandoff?.fromRead)
   }
+
+  useEffect(() => {
+    fromReadHighlightRef.current = Boolean(handoff?.fromRead)
+  }, [handoff])
 
   const [editorMod, setEditorMod] = useState<EditorModule | null>(
     () => cachedEditorModule

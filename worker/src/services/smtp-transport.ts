@@ -60,6 +60,8 @@ export type SmtpConnector = (
 ) => Promise<SmtpSocketLike>
 
 export const SMTP_SESSION_TIMEOUT_MS = 15_000
+/** 单条 SMTP 应答缓冲上限（64 KiB），防止异常/恶意服务端无限续行或省略 CRLF 耗尽内存。 */
+export const MAX_SMTP_RESPONSE_BYTES = 64 * 1024
 
 const encoder = new TextEncoder()
 
@@ -77,9 +79,15 @@ export function encodeUtf8Base64(value: string): string {
   return base64FromBytes(encoder.encode(value))
 }
 
-/** RFC 2047 编码（非 ASCII 一律走 base64；纯 ASCII 原样保留）。 */
+/** RFC 5322 特殊字符：纯 ASCII 显示名若含这些字符必须加引号转义，避免伪造地址结构。 */
+const RFC5322_SPECIALS_RE = /[()<>@,;:\\".[\]]/
+
+/** RFC 2047 / RFC 5322 显示名编码：非 ASCII 走 base64，含特殊字符的纯 ASCII 走引号转义。 */
 function encodeHeaderText(value: string): string {
-  if (/^[\x20-\x7e]*$/.test(value)) return value
+  if (/^[\x20-\x7e]*$/.test(value)) {
+    if (!RFC5322_SPECIALS_RE.test(value)) return value
+    return `"${value.replace(/([\\"])/g, "\\$1")}"`
+  }
   return `=?UTF-8?B?${encodeUtf8Base64(value)}?=`
 }
 
@@ -140,11 +148,19 @@ export class SmtpSession {
   /** 读一条完整应答（处理 `250-…` 多行续行）。 */
   async readResponse(): Promise<{ code: number; message: string }> {
     const lines: string[] = []
+    let totalBytes = 0
     for (;;) {
       while (!this.buffer.includes("\r\n")) {
         const { value, done } = await this.reader.read()
         if (done) throw new Error("SMTP: connection closed unexpectedly")
+        totalBytes += value.byteLength
+        if (totalBytes > MAX_SMTP_RESPONSE_BYTES) {
+          throw new Error("SMTP: response exceeds maximum size")
+        }
         this.buffer += this.decoder.decode(value, { stream: true })
+        if (this.buffer.length > MAX_SMTP_RESPONSE_BYTES) {
+          throw new Error("SMTP: response exceeds maximum size")
+        }
       }
       const eol = this.buffer.indexOf("\r\n")
       const line = this.buffer.slice(0, eol)

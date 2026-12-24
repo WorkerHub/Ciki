@@ -117,7 +117,7 @@ function payloadTooLarge(detail?: {
  * 对方小）。JSON 存 R2 桶 `ciki-content`（`content/<sha256>`），不占 D1 行预算，
  * 故不计入行合计——它仍受 `MAX_JSON_BYTES` 单门约束。
  */
-function checkOutputSize(
+export function checkOutputSize(
   safeHtml: string,
   plainText: string,
   markdown: string

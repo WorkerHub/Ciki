@@ -25,7 +25,7 @@ import {
   renamePasskey,
   updatePasskeyCounter
 } from "../db/queries/passkeys"
-import { verifyPassword } from "../core/auth"
+import { MAX_PASSWORD_LENGTH, verifyPassword } from "../core/auth"
 import {
   challengeKeyForToken,
   challengeKeyForUser,
@@ -103,6 +103,9 @@ async function requirePassword(
 
   if (typeof password !== "string" || !password) {
     return c.json({ error: "Password required" }, 400)
+  }
+  if (password.length > MAX_PASSWORD_LENGTH) {
+    return c.json({ error: "Password is incorrect" }, 403)
   }
   const user = await findUserById(c.env.DB, prefix, userId)
   if (!user) return c.json({ error: "User not found" }, 404)

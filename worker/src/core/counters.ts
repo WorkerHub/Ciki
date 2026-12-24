@@ -87,7 +87,32 @@ export async function consumeCounter(
     )
     .bind(composite)
     .first<CounterState>()
+
+  // 低频顺带清理超过 24 小时且已解锁的陈旧计数行，避免随机失败 IP 长期积累。
+  if (Math.random() < 0.02) {
+    await pruneStaleCounters(db, prefix).catch(() => {})
+  }
+
   return row ?? { count: 1, windowStart: now, lockedUntil: null }
+}
+
+/** 清理超过 maxAgeSeconds 且不再处于锁定状态的陈旧计数行。 */
+export async function pruneStaleCounters(
+  db: D1Database,
+  prefix: string,
+  maxAgeSeconds = 86_400
+): Promise<number> {
+  const now = Math.floor(Date.now() / 1000)
+  const cutoff = now - maxAgeSeconds
+  const res = await db
+    .prepare(
+      `DELETE FROM ${countersTable(prefix)}
+        WHERE updated_at < ?
+          AND (locked_until IS NULL OR locked_until < ?)`
+    )
+    .bind(cutoff, now)
+    .run()
+  return res.meta.changes ?? 0
 }
 
 /** 只读窗口内计数（窗口过期视为 0）：用于「先拒后验」的限流。 */

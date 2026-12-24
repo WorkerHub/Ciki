@@ -24,7 +24,12 @@ import {
   updatePasskeyCounter
 } from "../db/queries/passkeys"
 import { getTotp } from "../db/queries/totp"
-import { hashPassword, randomToken, verifyPassword } from "../core/auth"
+import {
+  hashPassword,
+  MAX_PASSWORD_LENGTH,
+  randomToken,
+  verifyPassword
+} from "../core/auth"
 import {
   clearSessionCookie,
   deleteSessionByToken,
@@ -202,6 +207,12 @@ authRoutes.post("/register", async (c) => {
   if (password.length < 8) {
     return c.json({ error: "Password must be at least 8 characters" }, 400)
   }
+  if (password.length > MAX_PASSWORD_LENGTH) {
+    return c.json(
+      { error: `Password must be at most ${MAX_PASSWORD_LENGTH} characters` },
+      400
+    )
+  }
 
   const prefix = getTablePrefix(c.env)
   const ip = clientIp(c)
@@ -366,11 +377,13 @@ authRoutes.post("/login", async (c) => {
 
   const user = await findUserByEmail(db, prefix, email)
   let valid = false
-  if (user && user.kind !== "agent") {
-    valid = await verifyPassword(password, user.password_hash)
-  } else {
-    // 与真实校验同成本，避免用响应时间探测邮箱是否存在。
-    await verifyPassword(password, DUMMY_HASH)
+  if (password.length <= MAX_PASSWORD_LENGTH) {
+    if (user && user.kind !== "agent") {
+      valid = await verifyPassword(password, user.password_hash)
+    } else {
+      // 与真实校验同成本，避免用响应时间探测邮箱是否存在。
+      await verifyPassword(password, DUMMY_HASH)
+    }
   }
 
   if (!user || !valid || user.kind === "agent") {
@@ -981,6 +994,15 @@ authRoutes.post("/password/reset", async (c) => {
     return c.json(
       {
         error: "Password must be at least 8 characters",
+        code: "WEAK_PASSWORD"
+      },
+      400
+    )
+  }
+  if (newPassword.length > MAX_PASSWORD_LENGTH) {
+    return c.json(
+      {
+        error: `Password must be at most ${MAX_PASSWORD_LENGTH} characters`,
         code: "WEAK_PASSWORD"
       },
       400

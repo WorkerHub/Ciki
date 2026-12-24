@@ -105,4 +105,53 @@ describe("Worker 路由骨架", () => {
     })
     expect(ok.status).toBe(200)
   })
+
+  it("全站安全响应头默认下发，且跨源 Origin / Sec-Fetch-Site 写请求被 403 CSRF 拦截", async () => {
+    const { env } = await initializedContext()
+    const admin = await adminSession(env)
+
+    const health = await request(env, "/api/health")
+    expect(health.headers.get("x-content-type-options")).toBe("nosniff")
+    expect(health.headers.get("referrer-policy")).toBe(
+      "strict-origin-when-cross-origin"
+    )
+    expect(health.headers.get("x-frame-options")).toBe("DENY")
+
+    const crossOrigin = await request(env, "/api/spaces", {
+      method: "POST",
+      headers: {
+        cookie: admin,
+        origin: "https://evil.example",
+        "content-type": "application/json"
+      },
+      body: JSON.stringify({ name: "跨源空间" })
+    })
+    expect(crossOrigin.status).toBe(403)
+    expect(await crossOrigin.json()).toMatchObject({ code: "CSRF_REJECTED" })
+
+    const crossSiteFetch = await request(env, "/api/spaces", {
+      method: "POST",
+      headers: {
+        cookie: admin,
+        "sec-fetch-site": "cross-site",
+        "content-type": "application/json"
+      },
+      body: JSON.stringify({ name: "跨站空间" })
+    })
+    expect(crossSiteFetch.status).toBe(403)
+    expect(await crossSiteFetch.json()).toMatchObject({ code: "CSRF_REJECTED" })
+
+    // 同源头放行
+    const sameOrigin = await request(env, "/api/spaces", {
+      method: "POST",
+      headers: {
+        cookie: admin,
+        origin: "http://localhost",
+        "sec-fetch-site": "same-origin",
+        "content-type": "application/json"
+      },
+      body: JSON.stringify({ name: "同源空间" })
+    })
+    expect(sameOrigin.status).toBe(201)
+  })
 })

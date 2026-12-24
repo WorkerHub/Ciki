@@ -258,5 +258,9 @@ export function setSessionCookie(c: Context<HonoEnv>, token: string): void {
 }
 
 export function clearSessionCookie(c: Context<HonoEnv>): void {
-  deleteCookie(c, SESSION_COOKIE, { path: "/" })
+  deleteCookie(c, SESSION_COOKIE, {
+    path: "/",
+    secure: true,
+    sameSite: "Strict"
+  })
 }

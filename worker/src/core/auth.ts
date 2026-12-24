@@ -5,6 +5,9 @@
  * 密码格式：`saltHex:hashHex`，PBKDF2-SHA256，100000 次，32 字节盐、32 字节输出。
  */
 
+/** 密码最大长度上限：避免超长明文触发 PBKDF2（100,000 轮）CPU 放大攻击。 */
+export const MAX_PASSWORD_LENGTH = 256
+
 function bufToHex(buf: Uint8Array | ArrayBuffer): string {
   const bytes = buf instanceof Uint8Array ? buf : new Uint8Array(buf)
   return Array.from(bytes)

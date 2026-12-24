@@ -270,7 +270,7 @@ describe("SMTP 传输：认证、报文与失败兜底", () => {
       1
     )
     expect(sent).toContain(
-      "From: CikiBcc: evil@example.com <noreply@example.com>"
+      'From: "CikiBcc: evil@example.com" <noreply@example.com>'
     )
     expect(sent).toContain(
       `Subject: =?UTF-8?B?${encodeUtf8Base64("你好Bcc: evil@example.com")}?=`
@@ -313,6 +313,32 @@ describe("SMTP 传输：认证、报文与失败兜底", () => {
     })
     expect(result.success).toBe(false)
     if (!result.success) expect(result.error).toContain("connection refused")
+  })
+
+  it("单条 SMTP 应答超过 64 KiB 时立即报错，避免无限缓冲", async () => {
+    const hugeChunk = new TextEncoder().encode("250-" + "x".repeat(70_000))
+    const socket = {
+      readable: new ReadableStream<Uint8Array>({
+        start(controller) {
+          controller.enqueue(hugeChunk)
+          controller.close()
+        }
+      }),
+      writable: new WritableStream<Uint8Array>(),
+      close: async () => {},
+      startTls: () => {
+        throw new Error("unexpected startTls")
+      }
+    }
+    const result = await sendSmtpMessage(
+      baseConfig(),
+      message,
+      async () => socket
+    )
+    expect(result.success).toBe(false)
+    if (!result.success) {
+      expect(result.error).toContain("exceeds maximum size")
+    }
   })
 
   it("redactSmtpError：明文与 base64 都替换成 ***", () => {

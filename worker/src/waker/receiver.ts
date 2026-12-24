@@ -233,7 +233,9 @@ export function createWakerReceiver(options: WakerReceiverOptions): Hono<WakerRe
     const handler =
       typeof options.jobs === 'function'
         ? options.jobs(body.jobName) ?? undefined
-        : options.jobs[body.jobName]
+        : Object.hasOwn(options.jobs, body.jobName)
+          ? options.jobs[body.jobName]
+          : undefined
     if (handler === undefined) {
       return c.json(
         errorBody('unknown_job', `未声明的任务名：${body.jobName}（receiver 的 jobs 里没有这个 key）`),
