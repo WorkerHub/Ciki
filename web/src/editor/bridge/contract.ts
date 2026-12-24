@@ -27,7 +27,7 @@
  * src 每个页面会话去重，capture 请求必须重新抓。
  */
 import { isHostedImageSrc, safeExternalUrl } from "@/lib/media"
-import { ACCEPTED_IMAGE_TYPES } from "@/lib/upload"
+import { ACCEPTED_RASTER_IMAGE_TYPES } from "@/lib/upload"
 
 export const IMAGE_BRIDGE_PLUGIN_HELLO = "ciki:image-bridge:plugin-hello"
 export const IMAGE_BRIDGE_HELLO = "ciki:image-bridge:hello"
@@ -147,8 +147,8 @@ export function readCapturedDetail(event: Event): BridgeCapturedDetail | null {
   if (!isHostedImageSrc(dataUrl)) return null
   const contentType = readString(record, "contentType").toLowerCase()
   if (
-    !ACCEPTED_IMAGE_TYPES.includes(
-      contentType as (typeof ACCEPTED_IMAGE_TYPES)[number]
+    !ACCEPTED_RASTER_IMAGE_TYPES.includes(
+      contentType as (typeof ACCEPTED_RASTER_IMAGE_TYPES)[number]
     )
   ) {
     return null

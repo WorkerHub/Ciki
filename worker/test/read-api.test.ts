@@ -729,7 +729,7 @@ describe("只读接口：GET /api/read/files/:key", () => {
     for (const badKey of [
       `misc/${id}.png`,
       `pages/sub/${id}.png`,
-      `pages/${id}.svg`,
+      `avatars/${id}.svg`,
       `pages/${id.toUpperCase()}.png`,
       `embeds/${id}.png`,
       `embeds/sub/${id}.html`,

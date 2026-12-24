@@ -72,7 +72,9 @@
       "actions": "Actions"
     },
     "image": {
-      "unsupported": "Only PNG / JPG / GIF / WebP images are supported (no SVG)"
+      "unsupported": "Only PNG / JPG / GIF / WebP / SVG images are supported",
+      "avatarUnsupported": "Only PNG / JPG / GIF / WebP images are supported (no SVG)",
+      "svgTooLarge": "SVG image size cannot exceed 2MB"
     },
     "embed": {
       "unsupported": "Only .html files are supported",

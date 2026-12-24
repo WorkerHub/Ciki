@@ -1,6 +1,7 @@
 /**
- * 图片：仅 png/jpg/jpeg/gif/webp（按魔数校验，不收 svg），单张默认 ≤10MB（可在系统管理配置 1–100MB），
- * 存 R2 bucket ciki-assets；读取必须带会话，并做空间/引用归属校验，不给公开直链（规格 §2.4）。
+ * 图片：png/jpg/jpeg/gif/webp（按魔数校验）与经服务端白名单净化的 svg（正文/导入 ≤2MB），
+ * 栅格图单张默认 ≤10MB（可在系统管理配置 1–100MB），存 R2 bucket ciki-assets；
+ * 读取必须带会话，并做空间/引用归属校验，不给公开直链（规格 §2.4）；SVG 下发叠加强 CSP 沙箱。
  *
  * 上传的校验与落盘在 lib/upload.ts（导入接口共用同一份实现）。
  */
@@ -15,6 +16,8 @@ import {
   EMBED_CONTENT_SECURITY_POLICY,
   EMBED_CONTENT_TYPE,
   EMBED_KEY_RE,
+  SVG_CONTENT_SECURITY_POLICY,
+  SVG_CONTENT_TYPE,
   UPLOAD_KEY_RE,
   handleEmbedUpload,
   handleImageUpload,
@@ -148,6 +151,11 @@ fileRoutes.get("/:key{.+}", async (c) => {
     // 不透传原文件的 httpEtag，避免客户端以原文件标识缓存动态注入内容。
     headers.set("Cache-Control", "private, max-age=3600")
     return new Response(encoded, { headers })
+  }
+  if (key.endsWith(".svg")) {
+    // SVG 双层防御第二道闸：即使顶层打开也强制 opaque origin 沙箱且禁止脚本与外链。
+    headers.set("Content-Type", SVG_CONTENT_TYPE)
+    headers.set("Content-Security-Policy", SVG_CONTENT_SECURITY_POLICY)
   } else {
     headers.set(
       "Content-Type",

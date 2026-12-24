@@ -34,7 +34,7 @@ import {
 } from "@/lib/api"
 import { formatDate, formatDateTime } from "@/lib/format"
 import { buildIntegrationPrompt } from "@/lib/token-prompt"
-import { ACCEPT_IMAGE_ATTR, validateImageFile } from "@/lib/upload"
+import { ACCEPT_RASTER_IMAGE_ATTR, validateAvatarFile } from "@/lib/upload"
 import { useAuthStore } from "@/stores/auth"
 import { useSpacesStore } from "@/stores/spaces"
 
@@ -238,7 +238,7 @@ export function AgentAccountsCard() {
     const next = event.target.files?.[0] ?? null
     event.target.value = ""
     if (!next) return
-    const invalid = validateImageFile(next)
+    const invalid = validateAvatarFile(next)
     if (invalid) {
       setError(invalid)
       return
@@ -579,7 +579,7 @@ export function AgentAccountsCard() {
                               avatarInputRefs.current[agent.id] = el
                             }}
                             type="file"
-                            accept={ACCEPT_IMAGE_ATTR}
+                            accept={ACCEPT_RASTER_IMAGE_ATTR}
                             aria-label={t("settings.agents.avatar.selectFor", {
                               name: agent.username
                             })}

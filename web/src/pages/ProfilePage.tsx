@@ -17,9 +17,9 @@ import { Label } from "@/components/ui/label"
 import { Textarea } from "@/components/ui/textarea"
 import { describeApiError, meApi } from "@/lib/api"
 import {
-  ACCEPT_IMAGE_ATTR,
+  ACCEPT_RASTER_IMAGE_ATTR,
   uploadAvatar,
-  validateImageFile
+  validateAvatarFile
 } from "@/lib/upload"
 import { useAuthStore } from "@/stores/auth"
 
@@ -71,7 +71,7 @@ export function ProfilePage() {
     // 允许再次选择同一个文件（否则 input 的 value 不变不会再触发 change）
     event.target.value = ""
     if (!next) return
-    const invalid = validateImageFile(next)
+    const invalid = validateAvatarFile(next)
     if (invalid) {
       setFile(null)
       setError(invalid)
@@ -240,7 +240,7 @@ export function ProfilePage() {
               <input
                 ref={fileInput}
                 type="file"
-                accept={ACCEPT_IMAGE_ATTR}
+                accept={ACCEPT_RASTER_IMAGE_ATTR}
                 aria-label={t("profile.avatar.select")}
                 className="sr-only"
                 onChange={pickFile}

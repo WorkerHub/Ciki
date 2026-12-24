@@ -792,16 +792,38 @@ describe("导入接口：令牌鉴权与四个端点", () => {
     const svgForm = new FormData()
     svgForm.append(
       "file",
-      new File(["<svg xmlns='http://www.w3.org/2000/svg'></svg>"], "a.svg", {
-        type: "image/svg+xml"
-      })
+      new File(
+        [
+          "<svg xmlns='http://www.w3.org/2000/svg'><rect width='10' height='10'/></svg>"
+        ],
+        "a.svg",
+        {
+          type: "image/svg+xml"
+        }
+      )
     )
     const svg = await request(env, "/api/import/files", {
       method: "POST",
       headers: { authorization: `Bearer ${token}` },
       body: svgForm
     })
-    expect(svg.status).toBe(400)
+    expect(svg.status).toBe(201)
+    const svgBody = (await svg.json()) as { key: string }
+    expect(svgBody.key).toMatch(/^imports\/[0-9a-f-]{36}\.svg$/)
+
+    const badSvgForm = new FormData()
+    badSvgForm.append(
+      "file",
+      new File(["<!DOCTYPE svg><svg></svg>"], "bad.svg", {
+        type: "image/svg+xml"
+      })
+    )
+    const badSvg = await request(env, "/api/import/files", {
+      method: "POST",
+      headers: { authorization: `Bearer ${token}` },
+      body: badSvgForm
+    })
+    expect(badSvg.status).toBe(400)
   })
 
   it("参数与内容校验：conflict/标题/parentId 400，schema 不符 400 INVALID_CONTENT_JSON，超限 413", async () => {

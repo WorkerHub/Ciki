@@ -13,9 +13,13 @@ const PNG = new Uint8Array([
   0x48, 0x44, 0x52
 ])
 
-function formWith(bytes: Uint8Array, type: string): FormData {
+function formWith(
+  bytes: Uint8Array,
+  type: string,
+  filename = "upload.bin"
+): FormData {
   const form = new FormData()
-  form.append("file", new File([bytes], "upload.bin", { type }))
+  form.append("file", new File([bytes], filename, { type }))
   return form
 }
 
@@ -64,7 +68,7 @@ describe("图片：类型校验、大小上限、会话读取", () => {
     expect(anonymous.headers.get("cache-control")).toContain("no-store")
   })
 
-  it("拒收 SVG 与伪装文件", async () => {
+  it("SVG 上传经服务端白名单净化并下发强 CSP 沙箱；非法 SVG / 头像 SVG / 伪装文件仍拒收", async () => {
     const { env } = await initializedContext()
     const admin = await adminSession(env)
 
@@ -72,11 +76,80 @@ describe("图片：类型校验、大小上限、会话读取", () => {
       env,
       admin,
       formWith(
-        new TextEncoder().encode("<svg onload=alert(1)></svg>"),
-        "image/svg+xml"
+        new TextEncoder().encode(
+          '<svg xmlns="http://www.w3.org/2000/svg" onload="alert(1)"><script>alert(2)</script><rect width="12" height="12"/></svg>'
+        ),
+        "image/svg+xml",
+        "diagram.svg"
       )
     )
-    expect(svg.status).toBe(400)
+    expect(svg.status).toBe(201)
+    const svgBody = (await svg.json()) as {
+      key: string
+      url: string
+      contentType: string
+    }
+    expect(svgBody.key).toMatch(/^pages\/[0-9a-f-]{36}\.svg$/)
+    expect(svgBody.contentType).toBe("image/svg+xml")
+
+    const readSvg = await request(env, svgBody.url, {
+      headers: { cookie: admin }
+    })
+    expect(readSvg.status).toBe(200)
+    expect(readSvg.headers.get("content-type")).toBe(
+      "image/svg+xml; charset=utf-8"
+    )
+    expect(readSvg.headers.get("x-content-type-options")).toBe("nosniff")
+    const csp = readSvg.headers.get("content-security-policy") ?? ""
+    expect(csp).toContain("sandbox")
+    expect(csp).toContain("default-src 'none'")
+    expect(csp).not.toContain("allow-scripts")
+    const servedText = await readSvg.text()
+    expect(servedText).toContain("<rect")
+    expect(servedText).not.toContain("onload")
+    expect(servedText).not.toContain("<script")
+
+    // 含 DTD 的恶意 SVG 拒收 400
+    const dtdSvg = await upload(
+      env,
+      admin,
+      formWith(
+        new TextEncoder().encode("<!DOCTYPE svg><svg></svg>"),
+        "image/svg+xml",
+        "bad.svg"
+      )
+    )
+    expect(dtdSvg.status).toBe(400)
+
+    // 超过 2MB 的 SVG 拒收 413
+    const bigSvg = await upload(
+      env,
+      admin,
+      formWith(
+        new TextEncoder().encode(`<svg>${" ".repeat(2 * 1024 * 1024)}</svg>`),
+        "image/svg+xml",
+        "big.svg"
+      )
+    )
+    expect(bigSvg.status).toBe(413)
+    expect(await bigSvg.json()).toMatchObject({
+      code: "FILE_TOO_LARGE",
+      limitBytes: 2 * 1024 * 1024
+    })
+
+    // 头像专用接口依然拒收 SVG
+    const avatarSvg = await request(env, "/api/me/avatar", {
+      method: "POST",
+      headers: { cookie: admin },
+      body: formWith(
+        new TextEncoder().encode(
+          '<svg xmlns="http://www.w3.org/2000/svg"><circle r="10"/></svg>'
+        ),
+        "image/svg+xml",
+        "avatar.svg"
+      )
+    })
+    expect(avatarSvg.status).toBe(400)
 
     const fake = await upload(
       env,
