@@ -266,4 +266,39 @@ describe("补抓事件桥：插件递字节 → TipTap 模型里替换", () => {
     })
     expect(useImageBridgeStore.getState().pending[SRC]).toBeUndefined()
   })
+
+  it("历史未转存的 SVG 外链图：进入编辑页自动广播清单，收到插件补抓的 svg 后上传并替换节点", async () => {
+    const svgSrc =
+      "https://confluence.example.com/download/attachments/1/flow.svg"
+    const uploadedSvg =
+      "/api/files/pages/0f3c1a2b-4d5e-4f60-8a9b-0c1d2e3f4a5b.svg"
+    vi.mocked(uploadImage).mockResolvedValueOnce({
+      key: "pages/0f3c1a2b-4d5e-4f60-8a9b-0c1d2e3f4a5b.svg",
+      url: uploadedSvg,
+      contentType: "image/svg+xml",
+      size: 42
+    })
+
+    const active = await createEditor(untransferredHtml(svgSrc))
+    expect(hello).toHaveBeenCalledWith({ sources: [svgSrc] })
+
+    dispatchCaptured({
+      src: svgSrc,
+      dataUrl: "data:image/svg+xml;base64,PHN2Zz48cmVjdC8+PC9zdmc+",
+      filename: "flow.svg",
+      contentType: "image/svg+xml; charset=utf-8"
+    })
+
+    await vi.waitFor(() => {
+      expect(imageAttrs(active)[0]).toMatchObject({
+        src: uploadedSvg,
+        originalSrc: null,
+        confluenceImg: false
+      })
+    })
+    expect(uploadImage).toHaveBeenCalledTimes(1)
+    const uploadedFile = vi.mocked(uploadImage).mock.calls[0][0]
+    expect(uploadedFile.type).toBe("image/svg+xml")
+    expect(uploadedFile.name).toBe("flow.svg")
+  })
 })

@@ -28,6 +28,13 @@ const MAX_SVG_DEPTH = 64
 const SVG_NS = "http://www.w3.org/2000/svg"
 const XLINK_NS = "http://www.w3.org/1999/xlink"
 
+/**
+ * 仅允许剥离无内部子集的标准 W3C SVG 1.0/1.1 PUBLIC DOCTYPE（常见于 Graphviz / PlantUML / Illustrator）。
+ * 任何含 `[...]` 内部子集、SYSTEM 外部 DTD 或 `<!ENTITY` 的声明仍一律拒绝。
+ */
+const SAFE_W3C_SVG_DOCTYPE_RE =
+  /<!DOCTYPE\s+svg\s+PUBLIC\s+["']-\/\/W3C\/\/DTD SVG 1\.[01](?:\s+(?:Full|Basic|Tiny))?\/\/EN["']\s+["']https?:\/\/www\.w3\.org\/Graphics\/SVG\/1\.[01]\/DTD\/svg1[01](?:-[a-z]+)?\.dtd["']\s*>/gi
+
 const LOCAL_FRAGMENT_RE = /^#[A-Za-z_][A-Za-z0-9_.:-]*$/
 const RASTER_DATA_URI_RE =
   /^data:image\/(png|jpe?g|gif|webp);base64,[A-Za-z0-9+/=\s]+$/i
@@ -558,9 +565,10 @@ export function sanitizeSvg(raw: string): string | null {
   const inputBytes = new TextEncoder().encode(raw).byteLength
   if (inputBytes > MAX_SVG_BYTES) return null
 
-  const cleaned = raw.startsWith("\uFEFF") ? raw.slice(1) : raw
+  const withoutBom = raw.startsWith("\uFEFF") ? raw.slice(1) : raw
+  const cleaned = withoutBom.replace(SAFE_W3C_SVG_DOCTYPE_RE, "")
 
-  // 拒绝 DTD / 实体声明（防 XXE 与实体扩展炸弹）
+  // 拒绝其余一切 DTD / 实体声明（防 XXE、外部 SYSTEM DTD 与实体扩展炸弹）
   if (/<!(?:doctype|entity)\b/i.test(cleaned)) return null
 
   // 拒绝非 <?xml ...?> 的处理指令（如 <?xml-stylesheet ...?>）

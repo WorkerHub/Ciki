@@ -26,8 +26,8 @@
  * 自己的 ImageBlock 渲染的，点击只派发 capture）；只读页面、只递原图字节；自动投递按
  * src 每个页面会话去重，capture 请求必须重新抓。
  */
-import { isHostedImageSrc, safeExternalUrl } from "@/lib/media"
-import { ACCEPTED_RASTER_IMAGE_TYPES } from "@/lib/upload"
+import { safeExternalUrl } from "@/lib/media"
+import { ACCEPTED_IMAGE_TYPES } from "@/lib/upload"
 
 export const IMAGE_BRIDGE_PLUGIN_HELLO = "ciki:image-bridge:plugin-hello"
 export const IMAGE_BRIDGE_HELLO = "ciki:image-bridge:hello"
@@ -53,8 +53,16 @@ const EXTENSIONS: Record<string, string> = {
   "image/png": "png",
   "image/jpeg": "jpg",
   "image/gif": "gif",
-  "image/webp": "webp"
+  "image/webp": "webp",
+  "image/svg+xml": "svg"
 }
+
+/**
+ * 桥接事件允许的 base64 dataUrl：栅格图 + svg+xml（允许可选 charset 参数及分号后空白）。
+ * 注意这只用于转成 File 上传给 `/api/files` 经服务端净化，绝不直接写入正文 DOM。
+ */
+const CAPTURED_DATA_URL_RE =
+  /^data:image\/(png|jpe?g|gif|webp|svg\+xml)(?:;\s*charset=[a-z0-9_-]+)?;\s*base64,[A-Za-z0-9+/=\s]+$/i
 
 /** 插件→页面：请页面把当前待补抓清单发一遍（解决插件与编辑器的加载顺序）。 */
 export function dispatchBridgeReady(): void {
@@ -126,16 +134,17 @@ function dataUrlMime(dataUrl: string): string {
   return dataUrl.slice("data:".length, end).trim().toLowerCase()
 }
 
-/** image/jpg 与 image/jpeg 是同一个类型，先归一化再比。 */
+/** `image/svg+xml; charset=utf-8` / `image/jpg` 归一化成纯 MIME。 */
 function normalizeMime(mime: string): string {
-  return mime === "image/jpg" ? "image/jpeg" : mime
+  const base = (mime.split(";")[0] ?? "").trim().toLowerCase()
+  return base === "image/jpg" ? "image/jpeg" : base
 }
 
 /**
  * 校验插件递来的 `captured` 事件，不合格返回 null：
  * - src 必须是 http(s) 或根相对路径（contentHtml 来自他人编辑，不能顺手递给插件）；
- * - dataUrl 必须是 data:image 白名单里的 base64（拒 svg / data:text/html）；
- * - contentType 必须与上传接口的白名单一致，且与 dataUrl 自己的 MIME 一致。
+ * - dataUrl 必须是桥接白名单内的 base64（支持栅格图与 svg+xml，拒 data:text/html 等）；
+ * - contentType 必须与正文图片上传白名单一致，且与 dataUrl 自己的 MIME 一致。
  */
 export function readCapturedDetail(event: Event): BridgeCapturedDetail | null {
   const record = asRecord((event as CustomEvent<unknown>).detail)
@@ -143,18 +152,17 @@ export function readCapturedDetail(event: Event): BridgeCapturedDetail | null {
   const src = safeExternalUrl(readString(record, "src"))
   if (!src) return null
   const dataUrl = readString(record, "dataUrl")
-  if (!dataUrl.startsWith("data:image/")) return null
-  if (!isHostedImageSrc(dataUrl)) return null
-  const contentType = readString(record, "contentType").toLowerCase()
+  if (!CAPTURED_DATA_URL_RE.test(dataUrl)) return null
+  const contentType = normalizeMime(readString(record, "contentType"))
   if (
-    !ACCEPTED_RASTER_IMAGE_TYPES.includes(
-      contentType as (typeof ACCEPTED_RASTER_IMAGE_TYPES)[number]
+    !ACCEPTED_IMAGE_TYPES.includes(
+      contentType as (typeof ACCEPTED_IMAGE_TYPES)[number]
     )
   ) {
     return null
   }
   // 契约要求两个字段描述同一份字节：表头写 png、数据是 webp 的包直接丢
-  if (normalizeMime(dataUrlMime(dataUrl)) !== normalizeMime(contentType)) {
+  if (normalizeMime(dataUrlMime(dataUrl)) !== contentType) {
     return null
   }
   const filename =
