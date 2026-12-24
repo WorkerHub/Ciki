@@ -31,6 +31,23 @@ describe("svg-sanitize: SVG 白名单净化器", () => {
     expect(cleaned).not.toContain("comment should be dropped")
   })
 
+  it("兼容标准 W3C SVG 1.1 PUBLIC DOCTYPE（剥除后正常净化），仍拒绝 SYSTEM/内部子集 DTD", () => {
+    const withW3cDoctype = `<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE svg PUBLIC "-//W3C//DTD SVG 1.1//EN" "http://www.w3.org/Graphics/SVG/1.1/DTD/svg11.dtd">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><rect width="10" height="10"/></svg>`
+
+    const cleaned = sanitizeSvg(withW3cDoctype)
+    expect(cleaned).not.toBeNull()
+    expect(cleaned).not.toContain("DOCTYPE")
+    expect(cleaned).toContain('<rect width="10" height="10"/>')
+
+    expect(
+      sanitizeSvg(
+        '<!DOCTYPE svg SYSTEM "https://evil.test/x.dtd"><svg><rect/></svg>'
+      )
+    ).toBeNull()
+  })
+
   it("剥除 script、foreignObject、事件属性、动画元素、外链引用与危险 CSS", () => {
     const malicious = `<svg xmlns="http://www.w3.org/2000/svg" onload="alert(1)">
       <script>alert("xss")</script>

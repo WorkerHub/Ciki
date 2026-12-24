@@ -82,10 +82,10 @@ describe("readCapturedDetail 校验插件递来的字节", () => {
     ).toMatchObject({ src: "/download/a.png" })
   })
 
-  it("dataUrl 只认 data:image 白名单，拒 svg 与文本", () => {
+  it("dataUrl 只认桥接图片白名单（栅格 + svg+xml base64），拒文本与非 base64", () => {
     for (const dataUrl of [
-      "data:image/svg+xml;base64,PHN2Zz4=",
       "data:text/html;base64,PHNjcmlwdD4=",
+      "data:image/svg+xml,<svg></svg>",
       "/api/files/0f3c1a2b-4d5e-4f60-8a9b-0c1d2e3f4a5b.png",
       ""
     ]) {
@@ -95,10 +95,14 @@ describe("readCapturedDetail 校验插件递来的字节", () => {
     }
   })
 
-  it("contentType 必须在上传白名单里", () => {
+  it("contentType 必须在上传白名单里，支持 webp 与 svg+xml（含 charset 归一化）", () => {
     expect(
       readCapturedDetail(
-        capturedEvent({ ...valid, contentType: "image/svg+xml" })
+        capturedEvent({
+          ...valid,
+          dataUrl: "data:text/plain;base64,aGk=",
+          contentType: "text/plain"
+        })
       )
     ).toBeNull()
     expect(
@@ -110,6 +114,20 @@ describe("readCapturedDetail 校验插件递来的字节", () => {
         })
       )
     ).toMatchObject({ contentType: "image/webp" })
+    expect(
+      readCapturedDetail(
+        capturedEvent({
+          ...valid,
+          src: "https://confluence.example.com/download/attachments/1/arch.svg",
+          dataUrl: "data:image/svg+xml; charset=utf-8;base64,PHN2Zz48L3N2Zz4=",
+          filename: "",
+          contentType: "image/svg+xml; charset=utf-8"
+        })
+      )
+    ).toMatchObject({
+      contentType: "image/svg+xml",
+      filename: "arch.svg"
+    })
   })
 
   it("dataUrl 与 contentType 必须描述同一份字节", () => {
@@ -163,6 +181,9 @@ describe("readCapturedDetail 校验插件递来的字节", () => {
   it("地址没有扩展名时按 contentType 补一个", () => {
     expect(filenameFromSource("https://x.test/a/b", "image/webp")).toBe(
       "b.webp"
+    )
+    expect(filenameFromSource("https://x.test/a/icon", "image/svg+xml")).toBe(
+      "icon.svg"
     )
     expect(filenameFromSource("https://x.test/", "image/gif")).toBe("image.gif")
   })
