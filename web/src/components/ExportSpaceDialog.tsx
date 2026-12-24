@@ -43,13 +43,16 @@ export function ExportSpaceDialog({
   const [warnings, setWarnings] = useState<string[]>([])
 
   const abortControllerRef = useRef<AbortController | null>(null)
+  const estimateSeqRef = useRef(0)
 
   // 打开时初始化预估
   const estimate = useCallback(async (id: number) => {
+    const seq = ++estimateSeqRef.current
     setEstimating(true)
     setErrorMessage("")
     try {
       const tree = await pagesApi.tree(id)
+      if (seq !== estimateSeqRef.current) return
       const flat = flattenPageTree(tree)
       const pageCount = flat.length
       setEstimatedPages(pageCount)
@@ -58,9 +61,10 @@ export function ExportSpaceDialog({
       // 体积粗估（平均每页含图约 500KB 估算）
       setEstimatedBytes(pageCount * 500 * 1024)
     } catch (err) {
+      if (seq !== estimateSeqRef.current) return
       console.warn("Failed to estimate export size:", err)
     } finally {
-      setEstimating(false)
+      if (seq === estimateSeqRef.current) setEstimating(false)
     }
   }, [])
 

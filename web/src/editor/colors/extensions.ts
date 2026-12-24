@@ -161,61 +161,73 @@ export const jointColorPluginKey = new PluginKey("jointColorAdaptation")
  * 的行内装饰器，解决独立对齐默认背景导致的对比度塌陷（维持「浅底深字 → 深底浅字」配对）。
  * 不在 view()/update() 里直接写 DOM，彻底杜绝 ProseMirror DOMObserver 看到 style mutation 产生的自激死循环。
  */
+function buildJointColorDecorations(
+  doc: Parameters<typeof DecorationSet.create>[0]
+): DecorationSet {
+  const decos: Decoration[] = []
+  doc.descendants((node, pos) => {
+    if (!node.isText) return
+
+    const textStyle = node.marks.find(
+      (m) => m.type.name === "textStyle" && m.attrs.color
+    )
+    const textColor = textStyle?.attrs?.color as string | undefined
+    if (!textColor) return
+
+    const highlight = node.marks.find(
+      (m) => m.type.name === "highlight" && m.attrs.color
+    )
+    let effectiveBg = highlight?.attrs?.color as string | undefined
+
+    if (!effectiveBg) {
+      const $pos = doc.resolve(pos)
+      for (let d = $pos.depth; d > 0; d--) {
+        const ancestor = $pos.node(d)
+        if (
+          ancestor.type.name === "tableCell" ||
+          ancestor.type.name === "tableHeader"
+        ) {
+          effectiveBg = ancestor.attrs.backgroundColor as string | undefined
+          if (effectiveBg) break
+        }
+      }
+    }
+
+    if (effectiveBg) {
+      const darkColor = adaptJointTextColorForDark(textColor, effectiveBg)
+      if (darkColor) {
+        decos.push(
+          Decoration.inline(pos, pos + node.nodeSize, {
+            style: `--dark-text-color: ${darkColor};`,
+            class: "wiki-joint-text"
+          })
+        )
+      }
+    }
+  })
+  return DecorationSet.create(doc, decos)
+}
+
 export const WikiJointColorAdaptation = Extension.create({
   name: "jointColorAdaptation",
   addProseMirrorPlugins() {
     return [
-      new Plugin({
+      new Plugin<DecorationSet>({
         key: jointColorPluginKey,
+        state: {
+          init(_, state) {
+            return buildJointColorDecorations(state.doc)
+          },
+          apply(tr, prev, _oldState, newState) {
+            // 仅在文档内容变化时重算装饰，光标移动/选区变更零开销复用缓存。
+            return tr.docChanged
+              ? buildJointColorDecorations(newState.doc)
+              : prev
+          }
+        },
         props: {
           decorations(state) {
-            const decos: Decoration[] = []
-            state.doc.descendants((node, pos) => {
-              if (!node.isText) return
-
-              const textStyle = node.marks.find(
-                (m) => m.type.name === "textStyle" && m.attrs.color
-              )
-              const textColor = textStyle?.attrs?.color as string | undefined
-              if (!textColor) return
-
-              const highlight = node.marks.find(
-                (m) => m.type.name === "highlight" && m.attrs.color
-              )
-              let effectiveBg = highlight?.attrs?.color as string | undefined
-
-              if (!effectiveBg) {
-                const $pos = state.doc.resolve(pos)
-                for (let d = $pos.depth; d > 0; d--) {
-                  const ancestor = $pos.node(d)
-                  if (
-                    ancestor.type.name === "tableCell" ||
-                    ancestor.type.name === "tableHeader"
-                  ) {
-                    effectiveBg = ancestor.attrs.backgroundColor as
-                      | string
-                      | undefined
-                    if (effectiveBg) break
-                  }
-                }
-              }
-
-              if (effectiveBg) {
-                const darkColor = adaptJointTextColorForDark(
-                  textColor,
-                  effectiveBg
-                )
-                if (darkColor) {
-                  decos.push(
-                    Decoration.inline(pos, pos + node.nodeSize, {
-                      style: `--dark-text-color: ${darkColor};`,
-                      class: "wiki-joint-text"
-                    })
-                  )
-                }
-              }
-            })
-            return DecorationSet.create(state.doc, decos)
+            return jointColorPluginKey.getState(state) ?? DecorationSet.empty
           }
         }
       })

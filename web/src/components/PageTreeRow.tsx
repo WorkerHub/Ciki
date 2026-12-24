@@ -138,6 +138,7 @@ export function PageTreeRow({
               "group-hover:pointer-events-auto group-hover:opacity-100 group-hover:from-accent group-hover:via-accent",
               "group-focus-within:pointer-events-auto group-focus-within:opacity-100",
               "group-has-[[data-state=open]]:pointer-events-auto group-has-[[data-state=open]]:opacity-100",
+              "[@media(hover:none)]:pointer-events-auto [@media(hover:none)]:opacity-100",
               active && "from-accent via-accent"
             )}
           >

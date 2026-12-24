@@ -1410,4 +1410,37 @@ describe("图片桶扫描缓存与上限语义（schema_v15）", () => {
     expect(res.deleted).toBe(0)
     expect(r2.store.has(reRefKey)).toBe(true)
   })
+
+  it("冷缓存扫描中途失败时保留已扫描批次缓存（finally 落盘），下次续扫跳过已缓存对象", async () => {
+    const { env, db, content } = await initializedContext()
+    const hash1 = "1".repeat(64)
+    const hash2 = "2".repeat(64)
+    const imgKey = `pages/${UUID(88)}`
+    const gz = await gzipText(imageDoc(imgKey))
+    content.store.set(contentObjectKey(hash1), {
+      bytes: gz,
+      uploaded: new Date(),
+      httpEtag: `"${hash1}"`
+    })
+    // hash2 故意在 content 桶缺失，使第二条读盘抛错
+    db.db
+      .prepare(
+        `INSERT INTO ciki_page_revisions
+          (id, page_id, version_no, title, content_hash, editor_id, created_at)
+         VALUES (7001, 1, 1, 'v1', ?, 1, '2026-01-01T00:00:00.000Z'),
+                (7002, 1, 2, 'v2', ?, 1, '2026-01-01T00:00:00.000Z')`
+      )
+      .run(hash1, hash2)
+
+    await expect(collectReferencedKeys(env)).rejects.toThrow()
+
+    // 关键断言：即便第 2 条失败，第 1 条已经落进 ciki_content_ref_scan，不会在下次重读
+    const cached = db.db
+      .prepare(
+        "SELECT file_keys FROM ciki_content_ref_scan WHERE content_hash = ?"
+      )
+      .get(hash1) as { file_keys: string } | undefined
+    expect(cached).toBeDefined()
+    expect(JSON.parse(cached!.file_keys)).toEqual([imgKey])
+  })
 })

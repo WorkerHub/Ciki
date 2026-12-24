@@ -623,13 +623,12 @@ function EditWorkspace({
               {t("page.edit.leaveDialog.stay")}
             </AlertDialogCancel>
             <AlertDialogAction
+              disabled={saving}
               onClick={async (event) => {
-                // 保存失败就留在对话框里：不能让「保存并离开」把未保存内容带走
+                // 先阻止 Radix 同步关闭对话框，保存成功后再放行离开，失败则留在对话框内展示错误
+                event.preventDefault()
                 const saved = await save()
-                if (!saved) {
-                  event.preventDefault()
-                  return
-                }
+                if (!saved) return
                 blocker.proceed?.()
               }}
             >

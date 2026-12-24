@@ -11,6 +11,10 @@ import {
   RequireAuth,
   RootGate
 } from "@/components/guards"
+import {
+  AppErrorBoundary,
+  RouteErrorBoundary
+} from "@/components/RouteErrorBoundary"
 import { SpaceRoute } from "@/components/SpaceRoute"
 import { Toaster } from "@/components/ui/sonner"
 import { NotFound } from "@/pages/NotFound"
@@ -140,6 +144,7 @@ const SetupPage = lazy(() =>
 export const routes: RouteObject[] = [
   {
     element: <RootGate />,
+    errorElement: <RouteErrorBoundary />,
     children: [
       { path: "/setup", element: <SetupPage /> },
       {
@@ -229,10 +234,10 @@ export const router = createBrowserRouter(routes)
 
 export function App() {
   return (
-    <>
+    <AppErrorBoundary>
       <RouterProvider router={router} />
       {/* 全局轻提示：浮在所有弹层之上，供删除成功这类瞬时反馈使用。 */}
       <Toaster />
-    </>
+    </AppErrorBoundary>
   )
 }

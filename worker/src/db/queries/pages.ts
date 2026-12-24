@@ -140,6 +140,60 @@ export async function listAncestors(
   return rows.results
 }
 
+/**
+ * 批量向上取多篇页面的祖先链（单次递归 CTE 消除搜索结果的 N+1 查询）。
+ * 返回 `Map<pageId, AncestorRow[]>`（根 → 直接父页顺序），与 `listAncestors` 口径完全一致。
+ */
+export async function listAncestorsBatch(
+  db: D1Database,
+  prefix: string,
+  targets: Array<{ pageId: number; spaceId: number }>
+): Promise<Map<number, AncestorRow[]>> {
+  const result = new Map<number, AncestorRow[]>()
+  const unique = Array.from(
+    new Map(targets.map((item) => [item.pageId, item])).values()
+  )
+  if (unique.length === 0) return result
+
+  const table = pagesTable(prefix)
+  const CHUNK = 90
+  for (let i = 0; i < unique.length; i += CHUNK) {
+    const chunk = unique.slice(i, i + CHUNK)
+    const placeholders = chunk.map(() => "?").join(", ")
+    const rows = await db
+      .prepare(
+        `WITH RECURSIVE anc(origin_id, origin_space_id, id, title, parent_id, depth, path) AS (
+           SELECT id, space_id, id, title, parent_id, 0, ',' || id || ','
+             FROM ${table}
+            WHERE id IN (${placeholders}) AND deleted_at IS NULL
+           UNION ALL
+           SELECT anc.origin_id, anc.origin_space_id, p.id, p.title, p.parent_id,
+                  anc.depth + 1, anc.path || p.id || ','
+             FROM anc
+             JOIN ${table} p
+               ON p.id = anc.parent_id
+              AND p.space_id = anc.origin_space_id
+              AND p.deleted_at IS NULL
+            WHERE anc.depth < ${MAX_TREE_DEPTH}
+              AND instr(anc.path, ',' || p.id || ',') = 0
+         )
+         SELECT origin_id AS originId, id, title
+           FROM anc
+          WHERE id != origin_id
+          ORDER BY origin_id, depth DESC`
+      )
+      .bind(...chunk.map((item) => item.pageId))
+      .all<{ originId: number; id: number; title: string }>()
+
+    for (const row of rows.results) {
+      const list = result.get(row.originId)
+      if (list) list.push({ id: row.id, title: row.title })
+      else result.set(row.originId, [{ id: row.id, title: row.title }])
+    }
+  }
+  return result
+}
+
 export async function listChildren(
   db: D1Database,
   prefix: string,
@@ -466,17 +520,13 @@ export async function listTrashRoots(
 ): Promise<TrashRow[]> {
   const table = pagesTable(prefix)
   const spaces = spacesTable(prefix)
-  let spaceFilter = ""
-  let binds: unknown[] = []
 
-  if (spaceIds !== undefined) {
-    const ids = Array.isArray(spaceIds) ? spaceIds : [spaceIds]
-    if (ids.length === 0) return []
-    spaceFilter = `AND p.space_id IN (${ids.map(() => "?").join(", ")})`
-    binds = ids
-  }
-
-  const query = `SELECT
+  const runChunk = async (chunkIds?: number[]): Promise<TrashRow[]> => {
+    const spaceFilter =
+      chunkIds !== undefined
+        ? `AND p.space_id IN (${chunkIds.map(() => "?").join(", ")})`
+        : ""
+    const query = `SELECT
       p.id,
       p.space_id,
       COALESCE(s.name, '') AS space_name,
@@ -512,9 +562,29 @@ export async function listTrashRoots(
         )
       )
     ORDER BY p.deleted_at DESC, p.sort_order`
+    const stmt = db.prepare(query)
+    const rows =
+      chunkIds !== undefined
+        ? await stmt.bind(...chunkIds).all<TrashRow>()
+        : await stmt.all<TrashRow>()
+    return rows.results
+  }
 
-  const stmt = db.prepare(query)
-  const bound = binds.length > 0 ? stmt.bind(...binds) : stmt
-  const rows = await bound.all<TrashRow>()
-  return rows.results
+  if (spaceIds === undefined) {
+    return runChunk()
+  }
+  const ids = Array.from(
+    new Set(Array.isArray(spaceIds) ? spaceIds : [spaceIds])
+  )
+  if (ids.length === 0) return []
+  const CHUNK = 90
+  if (ids.length <= CHUNK) {
+    return runChunk(ids)
+  }
+  const merged: TrashRow[] = []
+  for (let i = 0; i < ids.length; i += CHUNK) {
+    merged.push(...(await runChunk(ids.slice(i, i + CHUNK))))
+  }
+  merged.sort((a, b) => b.deleted_at.localeCompare(a.deleted_at))
+  return merged
 }

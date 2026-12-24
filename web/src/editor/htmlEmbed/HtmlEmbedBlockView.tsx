@@ -28,6 +28,14 @@ import {
   type HtmlEmbedNodeAttrs
 } from "./types"
 
+const SAFE_EMBED_KEY_RE = /^embeds\/[A-Za-z0-9._-]+\.html$/i
+
+function safeEmbedKey(raw: string | undefined): string {
+  const trimmed = (raw ?? "").trim()
+  if (!trimmed || trimmed.includes("..")) return ""
+  return SAFE_EMBED_KEY_RE.test(trimmed) ? trimmed : ""
+}
+
 export function HtmlEmbedBlockView({
   node,
   updateAttributes,
@@ -37,7 +45,8 @@ export function HtmlEmbedBlockView({
 }: NodeViewProps) {
   const { t } = useTranslation()
   const attrs = node.attrs as HtmlEmbedNodeAttrs
-  const { key, name, height } = attrs
+  const { name, height } = attrs
+  const key = safeEmbedKey(attrs.key)
   const fixedHeight = clampManualHtmlEmbedHeight(height)
   const isAuto = fixedHeight === null
   const isEditable = editor.isEditable

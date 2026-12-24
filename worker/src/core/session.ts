@@ -193,6 +193,20 @@ export async function clearSessionRestriction(
     .run()
 }
 
+/** 强制 2FA 开启且账号未配置任何因子时，标记会话为受限态。 */
+export async function restrictSession(
+  db: D1Database,
+  prefix: string,
+  sessionId: string
+): Promise<void> {
+  await db
+    .prepare(
+      `UPDATE ${sessionsTable(prefix)} SET needs_2fa_setup = 1 WHERE id = ?`
+    )
+    .bind(sessionId)
+    .run()
+}
+
 export async function listUserSessions(
   db: D1Database,
   prefix: string,

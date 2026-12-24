@@ -45,7 +45,7 @@ export function RootGate() {
   usePageTitle()
 
   useEffect(() => {
-    setUnauthorizedHandler(() => useAuthStore.getState().setUser(null))
+    setUnauthorizedHandler(() => useAuthStore.getState().clearSession())
     void load()
     void loadSite()
     const stopMode = watchSystemMode(() =>

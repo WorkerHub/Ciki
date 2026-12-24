@@ -140,7 +140,7 @@ async function recordMigration(
 ): Promise<void> {
   const supersedes = migration.supersedes ?? []
   const insert = db
-    .prepare(`INSERT INTO ${ledger} (name) VALUES (?)`)
+    .prepare(`INSERT OR IGNORE INTO ${ledger} (name) VALUES (?)`)
     .bind(migration.name)
   if (supersedes.length === 0) {
     await insert.run()

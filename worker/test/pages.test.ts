@@ -724,8 +724,8 @@ describe("页面：保存体积以消毒后的结果为准", () => {
     const { env } = await initializedContext()
     const admin = await adminSession(env)
 
-    // 原始 ≈390KB（低于粗筛阈值），消毒后每个 img 变成两个属性，膨胀到 >1,000,000 字节。
-    const html = '<img src="x">'.repeat(30_000)
+    // 原始 ≈650KB（低于 1MB 粗筛阈值），消毒后每个外链 img 改写为 data-original-src + data-confluence-img，膨胀到 >1,000,000 字节。
+    const html = '<img src="https://a.co/x">'.repeat(25_000)
     const res = await jsonRequest(
       env,
       "POST",

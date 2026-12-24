@@ -32,6 +32,7 @@ import {
 } from "../db/queries/revisions"
 import { hashContent, putContent, putContentHashed } from "./content-store"
 import { indexPageStatements } from "../lib/fts"
+import { pagesFtsTable } from "../lib/tables"
 import type { PageContent } from "../lib/page-input"
 import type { Env } from "../types"
 import { readRetentionLimit } from "./revision-retention"
@@ -139,7 +140,7 @@ export async function renamePage(
 ): Promise<PageRow> {
   if (existing.title === options.title) return existing
   const db = env.DB
-  await db.batch([
+  const results = await db.batch([
     updatePageTitle(db, prefix, {
       id: existing.id,
       title: options.title,
@@ -152,6 +153,13 @@ export async function renamePage(
       contentText: existing.content_text
     })
   ])
+  if (results[0]?.meta?.changes === 0) {
+    // 并发软删兜底：页行未改到（已进回收站），清除刚写入的 FTS 幽灵行。
+    await db
+      .prepare(`DELETE FROM ${pagesFtsTable(prefix)} WHERE page_id = ?`)
+      .bind(existing.id)
+      .run()
+  }
   return {
     ...existing,
     title: options.title,
@@ -223,7 +231,14 @@ export async function savePageContent(
     statements.push(trimPageRevisionStatement(db, prefix, existing.id, limit))
   }
 
-  await db.batch(statements)
+  const results = await db.batch(statements)
+  if (results[0]?.meta?.changes === 0) {
+    // 并发软删兜底：避免已软删页面残留在 FTS 索引里。
+    await db
+      .prepare(`DELETE FROM ${pagesFtsTable(prefix)} WHERE page_id = ?`)
+      .bind(existing.id)
+      .run()
+  }
 
   return {
     ...existing,

@@ -104,5 +104,6 @@ export async function readTokenMiddleware(c: Context<HonoEnv>, next: Next) {
   c.set("userId", identity.userId)
   c.set("role", identity.role)
   c.set("tokenScope", scope)
+  c.set("tokenId", identity.tokenId)
   await next()
 }

@@ -363,7 +363,17 @@ CREATE INDEX IF NOT EXISTS ${prefix}notifications_recipient_created
 async function schemaV11Applied(ctx: MigrationContext): Promise<boolean> {
   const { db, prefix, applied } = ctx
   if (applied.has(NOTIFICATIONS_MIGRATION_NAME)) return true
-  return tableExists(db, notificationsTable(prefix))
+  if (!(await tableExists(db, notificationsTable(prefix)))) return false
+  const indexes = await db
+    .prepare(
+      `SELECT name FROM sqlite_master WHERE type = 'index' AND name IN (?, ?)`
+    )
+    .bind(
+      `${prefix}notifications_recipient_read`,
+      `${prefix}notifications_recipient_created`
+    )
+    .all<{ name: string }>()
+  return indexes.results.length === 2
 }
 
 const SCHEMA_V11: Migration = {

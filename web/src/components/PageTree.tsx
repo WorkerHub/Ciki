@@ -83,10 +83,21 @@ export function PageTree({ onNavigate }: { onNavigate?: () => void }) {
   const removePage = usePagesStore((state) => state.removePage)
   const renamePage = usePagesStore((state) => state.renamePage)
 
+  const expandedSet = useMemo(() => new Set(expanded), [expanded])
   const rows = useMemo(
-    () => flattenVisible(tree, new Set(expanded)),
-    [tree, expanded]
+    () => flattenVisible(tree, expandedSet),
+    [tree, expandedSet]
   )
+  // 预计算每个父节点下的同级列表，避免渲染与拖拽每帧在 rows.map 内重复 O(N^2 log N) 遍历排序。
+  const siblingsByParent = useMemo(() => {
+    const map = new Map<number | null, ReturnType<typeof siblingsOf>>()
+    for (const row of rows) {
+      if (!map.has(row.parentId)) {
+        map.set(row.parentId, siblingsOf(tree, row.parentId))
+      }
+    }
+    return map
+  }, [tree, rows])
   const [activeId, setActiveId] = useState<number | null>(null)
   const [preview, setPreview] = useState<DropPreview | null>(null)
   const [createOpen, setCreateOpen] = useState(false)
@@ -338,7 +349,7 @@ export function PageTree({ onNavigate }: { onNavigate?: () => void }) {
           >
             <ul className="space-y-px">
               {rows.map((row) => {
-                const siblings = siblingsOf(tree, row.parentId)
+                const siblings = siblingsByParent.get(row.parentId) ?? []
                 const index = siblings.findIndex(
                   (sibling) => sibling.id === row.id
                 )
@@ -347,7 +358,7 @@ export function PageTree({ onNavigate }: { onNavigate?: () => void }) {
                     key={row.id}
                     row={row}
                     readOnly={readOnly}
-                    expanded={expanded.includes(row.id)}
+                    expanded={expandedSet.has(row.id)}
                     active={activePageId === row.id}
                     canMoveUp={index > 0}
                     canMoveDown={index >= 0 && index < siblings.length - 1}

@@ -508,7 +508,7 @@ export function AppShell() {
 
   const animatedMain = (
     <motion.div
-      key={location.pathname}
+      key={isSystemRoute ? "system" : "doc"}
       initial={reduceMotion ? false : { opacity: 0, y: 4 }}
       animate={{ opacity: 1, y: 0 }}
       transition={{ duration: 0.18, ease: "easeOut" }}

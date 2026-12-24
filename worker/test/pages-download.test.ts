@@ -857,3 +857,44 @@ describe("embed 文件名空白折叠端到端（规格 §8 补丁）", () => {
     expect(md).not.toContain("(embeds/bounce ball.html)")
   })
 })
+
+describe("存量同源绝对地址只读兼容（去硬编码域名后的平滑过渡）", () => {
+  it("同源绝对地址（匹配当前请求 origin）照常打包改写，第三方域名的 /api/files/ 保持原样", async () => {
+    const { env, db } = await initializedContext()
+    const admin = await adminSession(env)
+    const r2 = env.R2 as unknown as MemoryR2
+    await r2.put(KEY_PAGES, imageBytes(7), {
+      httpMetadata: { contentType: "image/png" }
+    })
+
+    const page = await createPage(
+      env,
+      admin,
+      "存量旧页",
+      docWith([textBlock("old")])
+    )
+    // 模拟升级前落库的 content_md（含当前请求 origin https://wiki.example.com + 第三方域名）
+    const legacyMd = [
+      `![同源旧图](https://wiki.example.com/api/files/${KEY_PAGES})`,
+      "",
+      `![站外干扰](https://other.example/api/files/${KEY_FLAT})`
+    ].join("\n")
+    db.db
+      .prepare("UPDATE ciki_pages SET content_md = ? WHERE id = ?")
+      .run(legacyMd, Number(page.id))
+
+    const res = await request(
+      env,
+      `https://wiki.example.com/api/pages/${page.id}/download`,
+      { headers: { cookie: admin } }
+    )
+    expect(res.status).toBe(200)
+    const { entries, names } = await unzip(res)
+    expect(names).toEqual(["存量旧页.md", `images/${UUID_PAGES}`].sort())
+    const md = strFromU8(entries["存量旧页.md"])
+    expect(md).toContain(`![同源旧图](images/${UUID_PAGES})`)
+    expect(md).toContain(
+      `![站外干扰](https://other.example/api/files/${KEY_FLAT})`
+    )
+  })
+})

@@ -1,6 +1,6 @@
 import { Empty } from "@cloudflare/kumo/components/empty"
 import { RotateCcw, Trash2, TrashIcon } from "lucide-react"
-import { useCallback, useEffect, useMemo, useState } from "react"
+import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { useTranslation } from "react-i18next"
 import { Link } from "react-router"
 import { toast } from "sonner"
@@ -59,6 +59,7 @@ export function TrashPage() {
   const [error, setError] = useState("")
   const [purgeTarget, setPurgeTarget] = useState<PurgeTarget | null>(null)
   const [busy, setBusy] = useState(false)
+  const loadSeqRef = useRef(0)
 
   const selectedSpace = useMemo(
     () => spaces.find((space) => String(space.id) === selectedSpaceId) ?? null,
@@ -76,17 +77,20 @@ export function TrashPage() {
   }, [selectedSpace, spaces, isSiteAdmin])
 
   const load = useCallback(async () => {
+    const seq = ++loadSeqRef.current
     setLoading(true)
     setError("")
     try {
       const spaceId =
         selectedSpaceId === "all" ? undefined : Number(selectedSpaceId)
       const data = await pagesApi.trash(spaceId)
+      if (seq !== loadSeqRef.current) return
       setItems(data)
     } catch (loadError) {
+      if (seq !== loadSeqRef.current) return
       setError(describeApiError(loadError))
     } finally {
-      setLoading(false)
+      if (seq === loadSeqRef.current) setLoading(false)
     }
   }, [selectedSpaceId])
 

@@ -89,4 +89,17 @@ describe("空间 slug 路由网关", () => {
     expect(screen.getByLabelText("空间加载中")).toBeInTheDocument()
     expect(screen.queryByText("回收站占位")).toBeNull()
   })
+
+  it("用户没有任何空间（status=ready 且 spaces=[]）时显示 404，不再无限加载骨架", () => {
+    useSpacesStore.setState({
+      spaces: [],
+      status: "ready",
+      error: null,
+      currentId: null
+    })
+    renderAt("/s/pay-team/trash")
+
+    expect(screen.getByText("页面不存在")).toBeInTheDocument()
+    expect(screen.queryByLabelText("空间加载中")).toBeNull()
+  })
 })

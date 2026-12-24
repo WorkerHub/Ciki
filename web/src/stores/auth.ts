@@ -1,5 +1,8 @@
 import { create } from "zustand"
 import { type Me, meApi } from "@/lib/api"
+import { useNotificationStore } from "@/stores/notifications"
+import { usePagesStore } from "@/stores/pages"
+import { useSpacesStore } from "@/stores/spaces"
 
 /**
  * 会话与当前用户。受限会话（登录响应里的 needs2faSetup）只能在 2FA 设置里活动，
@@ -24,6 +27,7 @@ interface AuthState {
   setUser: (user: Me | null) => void
   refreshMe: () => Promise<Me | null>
   setRestricted: (restricted: boolean) => void
+  clearSession: () => void
   logout: () => Promise<void>
 }
 
@@ -67,6 +71,18 @@ export const useAuthStore = create<AuthState>((set, get) => ({
     set({ restricted })
   },
 
+  clearSession: () => {
+    try {
+      sessionStorage.removeItem(RESTRICTED_KEY)
+    } catch {
+      /* ignore */
+    }
+    usePagesStore.getState().reset()
+    useSpacesStore.getState().reset()
+    useNotificationStore.getState().reset()
+    set({ user: null, status: "ready", restricted: false })
+  },
+
   logout: async () => {
     try {
       await fetch("/api/auth/logout", {
@@ -76,11 +92,6 @@ export const useAuthStore = create<AuthState>((set, get) => ({
     } catch {
       /* 网络断了也把本地状态清掉，避免卡在登录态 */
     }
-    try {
-      sessionStorage.removeItem(RESTRICTED_KEY)
-    } catch {
-      /* ignore */
-    }
-    set({ user: null, status: "ready", restricted: false })
+    get().clearSession()
   }
 }))

@@ -19,6 +19,14 @@ export interface ExtractedFileRef {
   hintName?: string
 }
 
+function safeDecodeURIComponent(value: string): string {
+  try {
+    return decodeURIComponent(value)
+  } catch {
+    return value
+  }
+}
+
 /** 检查并提取 /api/files/<key> 中的 key */
 export function parseFileKeyFromUrl(url: string): string | null {
   if (!url || typeof url !== "string") return null
@@ -26,7 +34,7 @@ export function parseFileKeyFromUrl(url: string): string | null {
   // 匹配 /api/files/<key> 或 http(s)://.../api/files/<key>，且必须匹配站内 key 形状
   const match = /(?:^|https?:\/\/[^/]+)\/api\/files\/([^\s?#)]+)/.exec(trimmed)
   if (match) {
-    const decoded = decodeURIComponent(match[1])
+    const decoded = safeDecodeURIComponent(match[1])
     return isValidFileKey(decoded) ? decoded : null
   }
   // 或者本身已经是 key 形式（如 pages/uuid.png, imports/uuid.png, embeds/uuid.html）
@@ -237,7 +245,7 @@ export function rewriteMarkdownForExport(
   body = body.replace(
     /(!\[(?:\\.|[^\]\\])*\]\()(?:https?:\/\/[^/]+)?\/api\/files\/([^)\s]+)(\))/g,
     (full, prefix, rawKey, suffix) => {
-      const key = decodeURIComponent(rawKey)
+      const key = safeDecodeURIComponent(rawKey)
       const file = fileManifestMap.get(key)
       if (!file || file.missing) return full
       const rel = relativePosixPath(currentMdPath, file.packagePath)
@@ -249,7 +257,7 @@ export function rewriteMarkdownForExport(
   body = body.replace(
     /(\[(?:\\.|[^\]\\])*\]\()(?:https?:\/\/[^/]+)?\/api\/files\/([^)\s]+)(\))/g,
     (full, prefix, rawKey, suffix) => {
-      const key = decodeURIComponent(rawKey)
+      const key = safeDecodeURIComponent(rawKey)
       const file = fileManifestMap.get(key)
       if (!file || file.missing) return full
       const rel = relativePosixPath(currentMdPath, file.packagePath)

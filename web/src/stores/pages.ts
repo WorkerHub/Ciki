@@ -49,6 +49,7 @@ interface PagesState {
     action: "restore" | "purge",
     ids: number[]
   ) => Promise<TrashBatchResponse>
+  reset: () => void
 }
 
 /**
@@ -310,6 +311,19 @@ export const usePagesStore = create<PagesState>((set, get) => {
       const res = await pagesApi.trashBatch(action, ids)
       await load()
       return res
+    },
+
+    reset: () => {
+      loadSeq++
+      pendingMoves = 0
+      lastConfirmedTree = null
+      set({
+        tree: [],
+        spaceId: null,
+        loading: false,
+        error: null,
+        expanded: []
+      })
     }
   }
 })

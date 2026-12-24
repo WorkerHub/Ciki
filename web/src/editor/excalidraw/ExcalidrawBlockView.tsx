@@ -17,6 +17,15 @@ const LazyExcalidrawModal = lazy(() =>
   }))
 )
 
+const SAFE_CANVAS_KEY_RE =
+  /^(?:(?:avatars|pages|imports)\/)?[A-Za-z0-9._-]+\.(?:png|jpe?g|gif|webp|json)$/i
+
+function safeCanvasKey(raw: string | undefined): string {
+  const trimmed = (raw ?? "").trim()
+  if (!trimmed || trimmed.includes("..")) return ""
+  return SAFE_CANVAS_KEY_RE.test(trimmed) ? trimmed : ""
+}
+
 export function ExcalidrawBlockView({
   node,
   updateAttributes,
@@ -27,7 +36,8 @@ export function ExcalidrawBlockView({
   const { pageId, canWrite } = useCanvasPageContext()
   const [modalOpen, setModalOpen] = useState(false)
   const attrs = node.attrs as ExcalidrawNodeAttrs
-  const { sceneKey, extractedText } = attrs
+  const { extractedText } = attrs
+  const sceneKey = safeCanvasKey(attrs.sceneKey)
   const [currentPreviewKey, setCurrentPreviewKey] = useState<string>(
     attrs.previewKey || ""
   )
@@ -53,7 +63,9 @@ export function ExcalidrawBlockView({
     }
   }, [])
 
-  const effectivePreviewKey = currentPreviewKey || attrs.previewKey || ""
+  const effectivePreviewKey = safeCanvasKey(
+    currentPreviewKey || attrs.previewKey
+  )
 
   useEffect(() => {
     // 仅在非编辑态（阅读态）、缺失 previewKey 且存在 sceneKey 时触发现场渲染
@@ -245,7 +257,7 @@ export function ExcalidrawBlockView({
             updateAttributes={updateAttributes}
             onDoubleClick={() => setModalOpen(true)}
           />
-          <div className="absolute top-2 right-2 opacity-0 group-hover/canvas:opacity-100 transition-opacity z-10 pointer-events-none group-hover/canvas:pointer-events-auto">
+          <div className="absolute top-2 right-2 opacity-0 group-hover/canvas:opacity-100 transition-opacity z-10 pointer-events-none group-hover/canvas:pointer-events-auto [@media(hover:none)]:opacity-100 [@media(hover:none)]:pointer-events-auto">
             <Button
               type="button"
               size="sm"

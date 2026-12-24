@@ -23,6 +23,7 @@ interface SpacesState {
   create: (name: string, description?: string, slug?: string) => Promise<Space>
   upsert: (space: Space) => void
   remove: (id: number) => Promise<void>
+  reset: () => void
 }
 
 export const useSpacesStore = create<SpacesState>()(
@@ -79,6 +80,15 @@ export const useSpacesStore = create<SpacesState>()(
           get().currentId === id ? null : get().currentId
         )
         set({ spaces: left, currentId: next?.id ?? null })
+      },
+
+      reset: () => {
+        try {
+          localStorage.removeItem(SPACE_STORAGE_KEY)
+        } catch {
+          /* ignore */
+        }
+        set({ spaces: [], status: "loading", error: null, currentId: null })
       }
     }),
     {

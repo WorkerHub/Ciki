@@ -947,7 +947,7 @@ export function buildOpenApiSpec(version: string): Record<string, unknown> {
         post: {
           summary: "上传图片或画布场景文件",
           description:
-            "使用 multipart/form-data 上传正文图片（png/jpg/gif/webp，上限 10MB）或 Excalidraw 场景文件（.json，上限 2MB）。",
+            "使用 multipart/form-data 上传正文图片（png/jpg/gif/webp，上限由系统管理配置 1–100MB，默认 10MB）或 Excalidraw 场景文件（.json，上限 2MB）。",
           security: [{ WriteTokenAuth: [] }],
           requestBody: {
             required: true,

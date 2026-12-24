@@ -79,5 +79,7 @@ export type HonoEnv = {
      * `/api/read/*` 与 `/api/write/*` 在现行成员过滤之外叠这一层。
      */
     tokenScope: TokenScope
+    /** 命中的 API 令牌主键，供子查询过滤 `token_space_scopes` 避免大范围 `IN (...)` 撞 D1 参数上限。 */
+    tokenId: number
   }
 }
