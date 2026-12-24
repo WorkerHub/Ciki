@@ -389,3 +389,31 @@ describe("表格列宽：只认独立的 width 声明", () => {
     expect(cleaned).not.toMatch(/col[^>]*style=/)
   })
 })
+
+describe("Confluence SyntaxHighlighter：丢弃 toolbar `?` 并过滤 sh-* 主题类名", () => {
+  it("忽略 sh-confluence 主题类识别出真实语言，且不残留 toolbar 的问号", () => {
+    const html = `
+      <p>正文说明</p>
+      <div class="syntaxhighlighter nogutter sh-confluence java">
+        <div class="toolbar"><span><a href="#" class="toolbar_item command_help help">?</a></span></div>
+        <table>
+          <tbody>
+            <tr>
+              <td class="code">
+                <div class="container">
+                  <div class="line number1 index0 alt2"><code class="java keyword">import</code> <code class="java plain">java.io.IOException;</code></div>
+                </div>
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    `
+    const cleaned = cleanConfluenceHtml(html)
+    expect(cleaned).toContain('<pre><code class="language-java">')
+    expect(cleaned).toContain("import java.io.IOException;")
+    expect(cleaned).not.toContain("sh-confluence")
+    expect(cleaned).not.toContain(">?<")
+    expect(cleaned).not.toContain("toolbar")
+  })
+})

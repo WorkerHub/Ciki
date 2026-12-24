@@ -120,22 +120,34 @@ export function cleanConfluenceHtml(html: string): string {
     "collapsed",
     "expanded",
     "wrappable",
-    "scrollbar"
+    "scrollbar",
+    "ie",
+    "show-columns",
+    "showcolumns"
   ])
+
+  function isIgnoredShClass(token: string): boolean {
+    const lower = token.toLowerCase()
+    return (
+      SH_IGNORE.has(lower) ||
+      lower.startsWith("sh-") ||
+      lower.startsWith("theme-") ||
+      lower.startsWith("syntaxhighlighter")
+    )
+  }
 
   function convertShBlock(blockEl: Element, tableEl: Element | null) {
     const scope = tableEl ?? blockEl
     const codeCell = scope.querySelector("td.code") ?? scope
     let lang = ""
     ;(blockEl.getAttribute("class") || "").split(/\s+/).forEach((token) => {
-      if (token && !SH_IGNORE.has(token) && !lang) lang = token.toLowerCase()
+      if (token && !isIgnoredShClass(token) && !lang) lang = token.toLowerCase()
     })
     if (!lang) {
       const firstCode = codeCell.querySelector("code")
       if (firstCode) {
-        lang = (
-          (firstCode.getAttribute("class") || "").split(/\s+/)[0] || ""
-        ).toLowerCase()
+        const token = (firstCode.getAttribute("class") || "").split(/\s+/)[0]
+        if (token && !isIgnoredShClass(token)) lang = token.toLowerCase()
       }
     }
     const lines = codeCell.querySelectorAll(".line")
@@ -150,7 +162,8 @@ export function cleanConfluenceHtml(html: string): string {
       code.setAttribute("class", `language-${lang}`)
     code.textContent = text.replace(/\n+$/, "")
     nextPre.appendChild(code)
-    ;(tableEl ?? blockEl).replaceWith(nextPre)
+    // 必须替换整个 blockEl（而非只换内部 tableEl），否则 .toolbar 里的帮助按钮 `?` 会残留在 <pre> 上方。
+    blockEl.replaceWith(nextPre)
   }
 
   root.querySelectorAll(".syntaxhighlighter").forEach((el) => {
