@@ -3,7 +3,7 @@ import { relativePosixPath } from "./path"
 
 /** 对外暴露的站内文件 key 形状：avatars/pages/imports 前缀或平铺 UUID.扩展名 */
 export const UPLOAD_KEY_RE =
-  /^(?:(?:avatars|pages|imports)\/)?[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.(png|jpg|jpeg|gif|webp|json)$/i
+  /^(?:(?:(?:pages|imports)\/)?[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.(?:png|jpg|jpeg|gif|webp|svg|json)|avatars\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.(?:png|jpg|jpeg|gif|webp))$/i
 
 /** embed 文件 key 形状：embeds/<uuid>.html */
 export const EMBED_KEY_RE =

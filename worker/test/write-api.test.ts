@@ -1247,9 +1247,13 @@ const PNG = new Uint8Array([
   0x48, 0x44, 0x52
 ])
 
-function formWith(bytes: Uint8Array, type: string): FormData {
+function formWith(
+  bytes: Uint8Array,
+  type: string,
+  filename = "upload.bin"
+): FormData {
   const form = new FormData()
-  form.append("file", new File([bytes], "upload.bin", { type }))
+  form.append("file", new File([bytes], filename, { type }))
   return form
 }
 
@@ -1343,13 +1347,23 @@ describe("写接口：图片上传（第五端点）", () => {
     const ok = await writeUpload(env, token, formWith(PNG, "image/png"))
     expect(ok.status).toBe(201)
 
-    const notImage = await writeUpload(
+    const svgUpload = await writeUpload(
       env,
       token,
       formWith(
-        new TextEncoder().encode("<svg onload=alert(1)></svg>"),
-        "image/svg+xml"
+        new TextEncoder().encode(
+          '<svg xmlns="http://www.w3.org/2000/svg" onload="alert(1)"><rect width="8" height="8"/></svg>'
+        ),
+        "image/svg+xml",
+        "icon.svg"
       )
+    )
+    expect(svgUpload.status).toBe(201)
+
+    const notImage = await writeUpload(
+      env,
+      token,
+      formWith(new TextEncoder().encode("<html>not image</html>"), "text/html")
     )
     expect(notImage.status).toBe(400)
 

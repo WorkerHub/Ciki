@@ -10,8 +10,17 @@ import type { Context } from "hono"
 import type { HonoEnv } from "../types"
 import { SUPPORTED_THEME_STYLES } from "../core/theme-style"
 import { sanitizeExcalidrawSceneJson } from "./excalidraw-sanitize"
+import {
+  looksLikeSvg,
+  MAX_SVG_BYTES,
+  sanitizeSvg,
+  SVG_CONTENT_SECURITY_POLICY,
+  SVG_CONTENT_TYPE
+} from "./svg-sanitize"
 import { getTablePrefix } from "./table-prefix"
 import { readMaxImageUploadBytes } from "../core/upload-limit"
+
+export { MAX_SVG_BYTES, SVG_CONTENT_SECURITY_POLICY, SVG_CONTENT_TYPE }
 
 export const MAX_UPLOAD_BYTES = 10 * 1024 * 1024
 export const MAX_IMAGE_BYTES = 10 * 1024 * 1024
@@ -158,11 +167,11 @@ export type UploadCategory = "avatars" | "pages" | "imports"
 /**
  * 对外暴露的 key 形状：`<类别>/<UUID>.<扩展名>`，或存量的平铺
  * `<UUID>.<扩展名>`。读接口与头像校验按它挡掉随便拼的路径。
- * 存量平铺 key 永不迁移（规格 §2），所以两种形状都认；未知前缀与形状不符
- * （多级前缀、大写 hex、svg 等）一律不匹配。
+ * 存量平铺 key 永不迁移（规格 §2），所以两种形状都认；头像目录 `avatars/`
+ * 仍只允许栅格图片（不含 svg/json），正文/导入目录允许经过服务端净化的 svg。
  */
 export const UPLOAD_KEY_RE =
-  /^(?:(?:avatars|pages|imports)\/)?[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.(png|jpg|jpeg|gif|webp|json)$/
+  /^(?:(?:(?:pages|imports)\/)?[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.(?:png|jpg|jpeg|gif|webp|svg|json)|avatars\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.(?:png|jpg|jpeg|gif|webp))$/
 
 /**
  * 头像 key 形状：严格必须以 `avatars/` 为前缀（UUID.扩展名，仅限图片）。
@@ -229,7 +238,8 @@ export type UploadRead =
 export async function readUpload(
   c: Context<HonoEnv>,
   allowJson = true,
-  maxBytes?: number
+  maxBytes?: number,
+  allowSvg = allowJson
 ): Promise<UploadRead> {
   const prefix = getTablePrefix(c.env)
   const effectiveMaxBytes =
@@ -237,17 +247,22 @@ export async function readUpload(
   const declared = Number.parseInt(c.req.header("content-length") ?? "0", 10)
   if (declared > effectiveMaxBytes + 1024 * 1024) {
     let limitBytes = effectiveMaxBytes
-    if (allowJson && c.req.raw.body) {
+    if ((allowJson || allowSvg) && c.req.raw.body) {
       try {
         const reader = c.req.raw.body.getReader()
         const { value } = await reader.read()
         if (value) {
           const snippet = new TextDecoder().decode(value.slice(0, 1024))
           if (
-            snippet.includes('.json"') ||
-            snippet.includes("application/json")
+            allowJson &&
+            (snippet.includes('.json"') || snippet.includes("application/json"))
           ) {
             limitBytes = MAX_SCENE_BYTES
+          } else if (
+            allowSvg &&
+            (snippet.includes('.svg"') || snippet.includes("image/svg+xml"))
+          ) {
+            limitBytes = MAX_SVG_BYTES
           }
         }
       } catch {
@@ -334,6 +349,57 @@ export async function readUpload(
     }
   }
 
+  const isSvg =
+    allowSvg &&
+    (file.type === "image/svg+xml" || file.name.toLowerCase().endsWith(".svg"))
+
+  if (isSvg) {
+    if (file.size > MAX_SVG_BYTES) {
+      return {
+        ok: false,
+        response: c.json(
+          {
+            error: "File too large",
+            code: "FILE_TOO_LARGE",
+            limitBytes: MAX_SVG_BYTES
+          },
+          413
+        )
+      }
+    }
+
+    const text = await file.text()
+    const sanitized = sanitizeSvg(text)
+    if (!sanitized) {
+      return {
+        ok: false,
+        response: c.json({ error: "Invalid SVG image" }, 400)
+      }
+    }
+
+    const sanitizedBytes = new TextEncoder().encode(sanitized)
+    if (sanitizedBytes.length > MAX_SVG_BYTES) {
+      return {
+        ok: false,
+        response: c.json(
+          {
+            error: "File too large",
+            code: "FILE_TOO_LARGE",
+            limitBytes: MAX_SVG_BYTES
+          },
+          413
+        )
+      }
+    }
+
+    return {
+      ok: true,
+      body: sanitizedBytes,
+      size: sanitizedBytes.length,
+      type: { mime: "image/svg+xml", ext: "svg" }
+    }
+  }
+
   if (file.size > effectiveMaxBytes) {
     return {
       ok: false,
@@ -360,32 +426,63 @@ export async function readUpload(
     }
   }
 
-  if (allowJson) {
-    if (file.size <= MAX_SCENE_BYTES) {
+  if (allowJson || allowSvg) {
+    const fallbackMax = Math.max(
+      allowJson ? MAX_SCENE_BYTES : 0,
+      allowSvg ? MAX_SVG_BYTES : 0
+    )
+    if (file.size <= fallbackMax) {
       const text = await file.text()
-      const sanitized = sanitizeExcalidrawSceneJson(text)
-      if (sanitized) {
-        const sanitizedBytes = new TextEncoder().encode(
-          JSON.stringify(sanitized)
-        )
-        if (sanitizedBytes.length > MAX_SCENE_BYTES) {
+      if (allowSvg && file.size <= MAX_SVG_BYTES && looksLikeSvg(text)) {
+        const sanitized = sanitizeSvg(text)
+        if (sanitized) {
+          const sanitizedBytes = new TextEncoder().encode(sanitized)
+          if (sanitizedBytes.length > MAX_SVG_BYTES) {
+            return {
+              ok: false,
+              response: c.json(
+                {
+                  error: "File too large",
+                  code: "FILE_TOO_LARGE",
+                  limitBytes: MAX_SVG_BYTES
+                },
+                413
+              )
+            }
+          }
           return {
-            ok: false,
-            response: c.json(
-              {
-                error: "File too large",
-                code: "FILE_TOO_LARGE",
-                limitBytes: MAX_SCENE_BYTES
-              },
-              413
-            )
+            ok: true,
+            body: sanitizedBytes,
+            size: sanitizedBytes.length,
+            type: { mime: "image/svg+xml", ext: "svg" }
           }
         }
-        return {
-          ok: true,
-          body: sanitizedBytes,
-          size: sanitizedBytes.length,
-          type: { mime: "application/json", ext: "json" }
+      }
+      if (allowJson && file.size <= MAX_SCENE_BYTES) {
+        const sanitized = sanitizeExcalidrawSceneJson(text)
+        if (sanitized) {
+          const sanitizedBytes = new TextEncoder().encode(
+            JSON.stringify(sanitized)
+          )
+          if (sanitizedBytes.length > MAX_SCENE_BYTES) {
+            return {
+              ok: false,
+              response: c.json(
+                {
+                  error: "File too large",
+                  code: "FILE_TOO_LARGE",
+                  limitBytes: MAX_SCENE_BYTES
+                },
+                413
+              )
+            }
+          }
+          return {
+            ok: true,
+            body: sanitizedBytes,
+            size: sanitizedBytes.length,
+            type: { mime: "application/json", ext: "json" }
+          }
         }
       }
     }
@@ -396,7 +493,7 @@ export async function readUpload(
     response: c.json(
       {
         error: allowJson
-          ? "Only png/jpg/jpeg/gif/webp images or excalidraw json are accepted"
+          ? "Only png/jpg/jpeg/gif/webp/svg images or excalidraw json are accepted"
           : "Only png/jpg/jpeg/gif/webp images are accepted"
       },
       400
@@ -435,12 +532,13 @@ export async function storeImageUpload(
   category: UploadCategory
 ): Promise<UploadStored> {
   const allowJson = category !== "avatars"
+  const allowSvg = category !== "avatars"
   const prefix = getTablePrefix(c.env)
   const maxBytes =
     category === "avatars"
       ? MAX_AVATAR_BYTES
       : await readMaxImageUploadBytes(c.env.DB, prefix)
-  const read = await readUpload(c, allowJson, maxBytes)
+  const read = await readUpload(c, allowJson, maxBytes, allowSvg)
   if (!read.ok) return read
 
   const { body, size, type } = read

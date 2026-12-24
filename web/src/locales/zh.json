@@ -72,7 +72,9 @@
       "actions": "操作"
     },
     "image": {
-      "unsupported": "只支持 PNG / JPG / GIF / WebP 图片（SVG 不收）"
+      "unsupported": "只支持 PNG / JPG / GIF / WebP / SVG 图片",
+      "avatarUnsupported": "只支持 PNG / JPG / GIF / WebP 图片（SVG 不收）",
+      "svgTooLarge": "SVG 图片不能超过 2MB"
     },
     "embed": {
       "unsupported": "仅支持 .html 文件",

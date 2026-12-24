@@ -36,7 +36,11 @@ import {
 } from "../lib/tables"
 import { getTablePrefix } from "../lib/table-prefix"
 import { readTokenMiddleware } from "../middleware/read-token"
-import { EMBED_KEY_RE, UPLOAD_KEY_RE } from "../lib/upload"
+import {
+  EMBED_KEY_RE,
+  SVG_CONTENT_SECURITY_POLICY,
+  UPLOAD_KEY_RE
+} from "../lib/upload"
 import type { HonoEnv } from "../types"
 
 export const readRoutes = new Hono<HonoEnv>()
@@ -401,12 +405,16 @@ readRoutes.get("/files/:key{.+}", async (c) => {
   // challenge 脚本，非浏览器客户端（curl/Node fetch）无 cf_clearance 必被污染。这里对
   // embed 强制 octet-stream，让读回的字节即 R2 真身；图片/场景 JSON 本就非 text/html 不受影响。
   const headers = new Headers()
+  headers.set("X-Content-Type-Options", "nosniff")
   headers.set(
     "Content-Type",
     EMBED_KEY_RE.test(key)
       ? "application/octet-stream"
       : (object.httpMetadata?.contentType ?? "application/octet-stream")
   )
+  if (key.endsWith(".svg")) {
+    headers.set("Content-Security-Policy", SVG_CONTENT_SECURITY_POLICY)
+  }
   headers.set("Content-Length", String(object.size))
   if (object.httpEtag) headers.set("ETag", object.httpEtag)
   headers.set("Cache-Control", "private, max-age=3600")

@@ -25,7 +25,7 @@ export const MAX_TEXT_BYTES = 600_000
  * 换头像删旧图时变死链。
  */
 const FILE_SRC =
-  /^\/api\/files\/(?:(?:pages|imports)\/)?[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.(png|jpg|jpeg|gif|webp)$/i
+  /^\/api\/files\/(?:(?:pages|imports)\/)?[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.(png|jpg|jpeg|gif|webp|svg)$/i
 const DATA_SRC = /^data:image\/(png|jpe?g|gif|webp);base64,[A-Za-z0-9+/=\s]+$/i
 const SAFE_ORIGINAL_SRC =
   /^(https?:|data:image\/(png|jpe?g|gif|webp);base64,|\/(?!\/))/i
