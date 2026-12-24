@@ -15,7 +15,7 @@
     "format": "biome format --write .",
     "format:check": "biome format .",
     "test": "pnpm --filter worker test && pnpm --filter web test",
-    "check:deploy": "pnpm --filter worker exec wrangler deploy --dry-run",
+    "check:deploy": "pnpm --filter worker exec cf deploy --dry-run",
     "predev": "node scripts/build-info.mjs",
     "prebuild": "node scripts/build-info.mjs",
     "prebuild:web": "node scripts/build-info.mjs",

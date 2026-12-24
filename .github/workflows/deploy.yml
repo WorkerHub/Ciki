@@ -31,7 +31,7 @@ jobs:
        github.event.workflow_run.head_repository.full_name == github.repository)
     runs-on: ubuntu-latest
     env:
-      WRANGLER_SEND_METRICS: "false"
+      CF_SEND_TELEMETRY: "false"
     steps:
       # 显式检出 CI 实际验证过的那个 commit：workflow_run 下的 GITHUB_SHA 是
       # 默认分支最新提交，等排队期间 main 再前进就会部署未经验证的代码。
@@ -54,14 +54,13 @@ jobs:
       - name: Build web
         run: pnpm build:web
 
-      # secrets.json（0600）+ wrangler.toml 占位符解析，逐键校验；缺任何一把
-      # secret/variable 就中止并点名，绝不带空值或占位值部署。
-      # 资源 ID 走 secrets.*（GitHub 自动掩码，不需要 add-mask）；
+      # 校验必填 secrets/vars 并生成 secrets.json（0600）；缺任何一把就中止并点名，
+      # 绝不带空值或占位值部署。资源 ID 走 secrets.*（GitHub 自动掩码，不需要 add-mask）；
       # D1_DATABASE_NAME 保持 variable 明文；WAKER_SIGNING_KEY 是**可选**项
-      # （worker/wrangler.toml 默认 crons = []，配真 key 走 waker 回调，不配/false 不自动触发）。
+      # （worker/cloudflare.config.ts 默认 triggers = []，配真 key 走 waker 回调，不配/false 不自动触发）。
       # 若配置了最小权限的 D1_READ_API_TOKEN（仅含 D1:Read），运行时优先注入它来取库体积，
       # 避免把高权限部署令牌 CLOUDFLARE_API_TOKEN 暴露到 Worker 运行时；未配时兼容回落。
-      - name: Materialize secrets + wrangler config
+      - name: Validate config & materialize secrets
         env:
           ENCRYPTION_KEY: ${{ secrets.ENCRYPTION_KEY }}
           SETUP_SECRET: ${{ secrets.SETUP_SECRET }}
@@ -84,9 +83,9 @@ jobs:
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
         run: |
           for bucket in ciki-assets ciki-content; do
-            if out=$(pnpm exec wrangler r2 bucket create "$bucket" 2>&1); then
+            if out=$(pnpm exec cf r2 buckets create --name "$bucket" 2>&1); then
               echo "$out"
-            elif printf '%s' "$out" | grep -qiE "already exists|\(10004\)"; then
+            elif printf '%s' "$out" | grep -qiE "already exists|\(10004\)|\"code\":\s*10004"; then
               echo "R2 bucket $bucket 已存在，跳过创建"
             else
               printf '%s\n' "$out"
@@ -100,6 +99,9 @@ jobs:
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          D1_DATABASE_ID: ${{ secrets.D1_DATABASE_ID }}
+          D1_DATABASE_NAME: ${{ vars.D1_DATABASE_NAME }}
+          TABLE_PREFIX: ${{ vars.TABLE_PREFIX }}
         run: |
           trap 'rm -f "$RUNNER_TEMP/secrets.json"' EXIT
           APP_VERSION=$(node ../scripts/build-info.mjs --print)
@@ -107,8 +109,8 @@ jobs:
             echo "APP_VERSION 无法从 git describe 解析（检出缺 git 历史？checkout 需 fetch-depth: 0）：${APP_VERSION}" >&2
             exit 1
           fi
-          pnpm exec wrangler deploy --secrets-file "$RUNNER_TEMP/secrets.json" \
-            --var "APP_VERSION:${APP_VERSION}"
+          APP_VERSION="$APP_VERSION" pnpm exec cf deploy --no-provision \
+            --secrets-file "$RUNNER_TEMP/secrets.json"
 
       # 数据库自动升级：Worker 部署成功后，由 CI 自动调用 /api/setup 执行增量迁移并校验账本。
       - name: Run database migrations
@@ -124,13 +126,13 @@ jobs:
 
           WORKER_NAME=$(node -e '
             import fs from "node:fs";
-            const toml = fs.readFileSync("worker/wrangler.toml", "utf8");
-            const m = toml.match(/^name\s*=\s*"([^"]+)"/m);
-            if (!m) { console.error("Missing name in worker/wrangler.toml"); process.exit(1); }
+            const cfg = fs.readFileSync("worker/cloudflare.config.ts", "utf8");
+            const m = cfg.match(/name:\s*"([^"]+)"/);
+            if (!m) { console.error("Missing name in worker/cloudflare.config.ts"); process.exit(1); }
             process.stdout.write(m[1]);
           ')
           if [ -z "$WORKER_NAME" ]; then
-            echo "Failed to resolve worker name from worker/wrangler.toml" >&2
+            echo "Failed to resolve worker name from worker/cloudflare.config.ts" >&2
             exit 1
           fi
 
