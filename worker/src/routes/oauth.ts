@@ -76,8 +76,16 @@ export const oauthRoutes = new Hono<HonoEnv>()
 const MAX_CLIENT_NAME_LENGTH = 100
 const MAX_REDIRECT_URIS = 20
 
-const CONSENT_CSP =
-  "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'"
+const BASE_CSP =
+  "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'"
+
+function buildConsentCsp(redirectUri?: string): string {
+  if (!redirectUri) {
+    return `${BASE_CSP}; form-action 'self'`
+  }
+  const redirectOrigin = new URL(redirectUri).origin
+  return `${BASE_CSP}; form-action 'self' ${redirectOrigin}`
+}
 
 function clientIp(c: Context<HonoEnv>): string {
   return (
@@ -100,13 +108,14 @@ function oauthJson(
 function renderHtml(
   c: Context<HonoEnv>,
   html: string,
-  status: 200 | 400 | 401 | 403 = 200
+  status: 200 | 400 | 401 | 403 = 200,
+  csp = buildConsentCsp()
 ) {
   return c.newResponse(html, status, {
     "Content-Type": "text/html; charset=utf-8",
     "Cache-Control": "no-store",
     Pragma: "no-cache",
-    "Content-Security-Policy": CONSENT_CSP
+    "Content-Security-Policy": csp
   })
 }
 
@@ -832,7 +841,8 @@ oauthRoutes.get("/authorize", async (c) => {
   return renderHtml(
     c,
     renderConsentPage(validation.value, identities, csrfToken),
-    200
+    200,
+    buildConsentCsp(validation.value.redirectUri)
   )
 })
 

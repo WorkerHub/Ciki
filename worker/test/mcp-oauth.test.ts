@@ -96,6 +96,10 @@ async function completeOAuthFlow(
     }
   )
   expect(getRes.status).toBe(200)
+  const expectedRedirectOrigin = new URL(options.redirectUri).origin
+  expect(getRes.headers.get("content-security-policy")).toContain(
+    `form-action 'self' ${expectedRedirectOrigin}`
+  )
   const html = await getRes.text()
   const csrfToken = extractHiddenInput(html, "csrf_token")
 
