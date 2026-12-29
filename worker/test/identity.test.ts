@@ -579,7 +579,7 @@ describe("username 唯一性：自动后缀、改名撞名 409", () => {
       )
     ).toBe(false)
     // 报错尾部由运行时追加，两种形态都要认：
-    // 生产 D1 是 `: SQLITE_CONSTRAINT`；workerd/Miniflare（wrangler dev）还会再加
+    // 生产 D1 是 `: SQLITE_CONSTRAINT`；workerd/Miniflare（cf dev）还会再加
     // 一段 `(extended: SQLITE_CONSTRAINT_UNIQUE)`。下面带 extended 的那条是
     // 2026-11-12 从本地 workerd 实测抄回来的原文（#92 A 就是漏认它导致并发 500），
     // 真实运行时里的同一条断言在 test/workers/username-unique.test.ts。

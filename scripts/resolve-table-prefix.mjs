@@ -2,8 +2,8 @@
  * CI 侧 TABLE_PREFIX 三态解析（唯一实现，供 scripts/materialize-secrets.mjs 使用）。
  *
  * 运行时解析在 worker/src/lib/table-prefix.ts 的 getTablePrefix()：它把非空值
- * 规范化成"补尾下划线"。这里刻意只做"把 GitHub Variables 的原始值翻成要注入
- * wrangler [vars] 的值"，补尾下划线留给运行时——两处各补一次只会让语义更难对。
+ * 规范化成"补尾下划线"。这里刻意只做"把 GitHub Variables 的原始值翻成注入
+ * `cloudflare.config.ts` 的 `TABLE_PREFIX` 值"，补尾下划线留给运行时——两处各补一次只会让语义更难对。
  *
  * 三态（GitHub Variables 里"未设置"与"留空"不可区分，故用保留字 none 表达置空）：
  * - 未设置 / 空串 → 项目默认前缀 "ciki"（运行时规范化为 "ciki_"）

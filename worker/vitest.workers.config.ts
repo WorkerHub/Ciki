@@ -6,10 +6,10 @@
  * （导入渲染：TipTap JSON → HTML → 消毒；下载包的流式 zip 组装）。背景见 #32：
  * Node 下全绿、线上仍然炸。
  *
- * 兼容性日期与标志不在这里另写一份：直接读 `wrangler.toml`，保证测试运行时与线上
- * Worker 是同一套。读不到就立刻抛错（宁可红，也不要静默跑在错误的兼容面上）。
- * 刻意不用 `wrangler.configPath`：那份配置带 `[assets] ../web/dist`、D1/R2 绑定与
- * crons，会要求先构建前端、并把整个 Worker 一起打包，和「只测渲染路径」无关。
+ * 兼容性日期与标志不在这里另写一份：直接从 `cloudflare.config.ts` 复用，保证测试运行时与线上
+ * Worker 是同一套。
+ * 刻意不加载整份 `cloudflare.config.ts` 的全部绑定：那份配置带静态资源 `../web/dist`、D1/R2 绑定与
+ * triggers，会要求先构建前端、并把整个 Worker 一起打包，和「只测渲染路径」无关。
  *
  * `remoteBindings: false` 是红线钉子：这组用例不挂任何绑定，即使将来挂了也只走本地。
  *

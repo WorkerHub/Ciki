@@ -307,7 +307,7 @@ export function createWakerClientFromEnv(
     if (options.required === true) {
       throw new Error(
         `WAKER_MODE=waker 但 ${WAKER_URL_ENV} / ${WAKER_TOKEN_ENV} 未配置：` +
-          '请把平台根地址写进 [vars]、项目令牌用 `wrangler secret put` 注入。',
+          '请把平台根地址写进 cloudflare.config.ts 的 env、项目令牌用 `cf workers secrets update` 注入。',
       )
     }
     return null

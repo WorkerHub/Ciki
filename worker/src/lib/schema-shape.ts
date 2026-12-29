@@ -343,7 +343,7 @@ export function rejection(details: string[]): MigrationRejectedError {
       `(the one that supports the v2 → v3 step) and then run this upgrade again. ` +
       `If the ledger already records schema_v3, the structure was altered after the fact: ` +
       `restore this database from the Time Travel bookmark taken before the upgrade ` +
-      `(wrangler d1 time-travel restore <db> --bookmark=<bookmark>), or repair the items above first. ` +
+      `(cf d1 time-travel restore <database-id> --bookmark=<bookmark>), or repair the items above first. ` +
       `Nothing was changed.`
   )
 }

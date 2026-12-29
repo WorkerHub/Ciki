@@ -14,12 +14,12 @@
  *   `new Window()` 是 happy-dom 的浏览器窗口，构造时要把自己 contextify 进 `vm`
  *   （`vm.createContext` + `Script.runInContext`）；workerd 的 node:vm 只实现了
  *   createContext、没实现 runInContext，于是构造即抛
- *   「The "contextifiedObject" argument must be an vm.Context」（本地 wrangler 实测）。
+ *   「The "contextifiedObject" argument must be an vm.Context」（本地 workerd 实测）。
  * 这里改用 happy-dom 公开的 `GlobalWindow`：它跳过 VM 上下文、只做 DOM，把 document
  * 交给 DOMSerializer，序列化逻辑与 tiptap 的 getHTMLFromFragment 一致。Worker 侧只需
  * 一个 DOM 容器，不需要能执行脚本的浏览器窗口。
  *
- * 前提：Worker 开着 `nodejs_compat`（wrangler.toml 已开）——happy-dom 的模块图里有
+ * 前提：Worker 开着 `nodejs_compat`（`cloudflare.config.ts` 已开）——happy-dom 的模块图里有
  * `buffer` / `url` / `vm` 这些 Node 内置模块的 import，workerd 靠这层兼容解析。
  *
  * document 在 isolate 内建一次反复用（每次渲染写进新的 div 再取 innerHTML，不跨请求
