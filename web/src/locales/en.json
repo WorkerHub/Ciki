@@ -877,6 +877,11 @@
         "revokeConfirm": "Revoke token",
         "revoked": "Token revoked. Agent operations using it stop immediately.",
         "missing": "The token no longer exists; the list has been refreshed."
+      },
+      "mcp": {
+        "title": "MCP Connections",
+        "empty": "No MCP connections for this agent yet",
+        "badgeCount": "MCP · {{count}}"
       }
     }
   },

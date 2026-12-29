@@ -1,5 +1,5 @@
 import { Check, Copy, Plug } from "lucide-react"
-import { useCallback, useEffect, useState } from "react"
+import { useEffect, useState } from "react"
 import { useTranslation } from "react-i18next"
 import {
   AlertDialog,
@@ -14,42 +14,31 @@ import {
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
-import {
-  ApiError,
-  describeApiError,
-  type McpGrantSummary,
-  meApi
-} from "@/lib/api"
+import { describeApiError, type McpGrantSummary } from "@/lib/api"
 import { formatDateTime } from "@/lib/format"
+import { useMcpGrantsStore } from "@/stores/mcp-grants"
 
 /**
  * 设置页「MCP 授权」卡（MCP 规格 §4.4）：
  * - 展示当前站点可复制的 MCP 接入地址 `<origin>/mcp` 与客户端引导说明；
  * - 展示本人名下所有未吊销 OAuth/MCP 客户端授权（含已停用 Agent 的授权并标「已停用」），
- *   支持逐条吊销（立即失效整条授权家族）。
+ *   通过共享 `useMcpGrantsStore` 与「我的 Agent 账号」卡共享同一套加载与吊销逻辑。
  */
 export function McpGrantsCard() {
   const { t } = useTranslation()
-  const [grants, setGrants] = useState<McpGrantSummary[] | null>(null)
-  const [loadingError, setLoadingError] = useState("")
+  const grants = useMcpGrantsStore((s) => s.grants)
+  const loadingError = useMcpGrantsStore((s) => s.loadingError)
+  const busy = useMcpGrantsStore((s) => s.busy)
+  const load = useMcpGrantsStore((s) => s.load)
+  const revokeGrant = useMcpGrantsStore((s) => s.revoke)
+
   const [error, setError] = useState("")
   const [noticeKey, setNoticeKey] = useState("")
-  const [busy, setBusy] = useState(false)
   const [revoking, setRevoking] = useState<McpGrantSummary | null>(null)
   const [copiedEndpoint, setCopiedEndpoint] = useState(false)
 
   const mcpEndpoint =
     typeof window !== "undefined" ? `${window.location.origin}/mcp` : "/mcp"
-
-  const load = useCallback(async () => {
-    setLoadingError("")
-    try {
-      setGrants((await meApi.mcpGrants()).grants)
-    } catch (loadError) {
-      setGrants(null)
-      setLoadingError(describeApiError(loadError))
-    }
-  }, [])
 
   useEffect(() => {
     void load()
@@ -69,20 +58,15 @@ export function McpGrantsCard() {
     setError("")
     setNoticeKey("")
     setRevoking(null)
-    setBusy(true)
     try {
-      await meApi.revokeMcpGrant(grant.id)
-      setNoticeKey("settings.tokens.mcp.revoked")
-      await load()
+      const outcome = await revokeGrant(grant.id)
+      setNoticeKey(
+        outcome === "missing"
+          ? "settings.tokens.mcp.missing"
+          : "settings.tokens.mcp.revoked"
+      )
     } catch (revokeFailure) {
-      if (revokeFailure instanceof ApiError && revokeFailure.status === 404) {
-        setNoticeKey("settings.tokens.mcp.missing")
-        await load()
-      } else {
-        setError(describeApiError(revokeFailure))
-      }
-    } finally {
-      setBusy(false)
+      setError(describeApiError(revokeFailure))
     }
   }
 

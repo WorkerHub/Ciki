@@ -4,6 +4,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest"
 import { AgentAccountsCard } from "@/components/AgentAccountsCard"
 import type { AgentAccount, ApiTokenSummary, Space } from "@/lib/api"
 import { useAuthStore } from "@/stores/auth"
+import { useMcpGrantsStore } from "@/stores/mcp-grants"
 import { useSpacesStore } from "@/stores/spaces"
 
 vi.mock("@/lib/api", async (importOriginal) => {
@@ -12,6 +13,8 @@ vi.mock("@/lib/api", async (importOriginal) => {
     ...actual,
     meApi: {
       ...actual.meApi,
+      mcpGrants: vi.fn(),
+      revokeMcpGrant: vi.fn(),
       agents: {
         list: vi.fn(),
         create: vi.fn(),
@@ -98,6 +101,9 @@ beforeEach(() => {
     }
   })
   useSpacesStore.setState({ spaces: SPACES, status: "ready", currentId: 1 })
+  useMcpGrantsStore.getState().reset()
+  vi.mocked(meApi.mcpGrants).mockResolvedValue({ grants: [] })
+  vi.mocked(meApi.revokeMcpGrant).mockResolvedValue({ success: true })
   vi.mocked(meApi.agents.list).mockResolvedValue([AGENT_1, AGENT_2])
   vi.mocked(meApi.agents.create).mockResolvedValue({
     id: 103,
@@ -517,5 +523,52 @@ describe("AgentAccountsCard", () => {
     // 测试已存在 Token 列表中单行的复制提示词按钮
     await user.click(copyPromptBtns[1])
     expect(writeSpy).toHaveBeenCalledTimes(2)
+  })
+
+  it("展开 Agent 并列展示代管 Token 与 MCP 连接，且吊销同步更新共享 store", async () => {
+    const user = userEvent.setup()
+    vi.mocked(meApi.agents.tokens).mockResolvedValue({ tokens: [] })
+    vi.mocked(meApi.mcpGrants)
+      .mockResolvedValueOnce({
+        grants: [
+          {
+            id: "fam-agent-1",
+            clientId: "ciki_cli_gem",
+            clientName: "Gemini",
+            identityUserId: AGENT_1.id,
+            identityUsername: AGENT_1.username,
+            identityKind: "agent",
+            identityActive: true,
+            accessLevel: "write",
+            scope: "ciki:write",
+            createdAt: "2026-12-29T10:00:00.000Z",
+            lastUsedAt: "2026-12-29T11:00:00.000Z"
+          }
+        ]
+      })
+      .mockResolvedValueOnce({ grants: [] })
+
+    render(<AgentAccountsCard />)
+
+    expect(await screen.findByText("MCP · 1")).toBeInTheDocument()
+
+    const manageButtons = screen.getAllByRole("button", { name: "管理 Token" })
+    await user.click(manageButtons[0])
+
+    expect(await screen.findByText("该 Agent 还没有 Token")).toBeInTheDocument()
+    expect(screen.getByText("MCP 连接")).toBeInTheDocument()
+    expect(screen.getByText("Gemini")).toBeInTheDocument()
+    expect(screen.getByText("读写")).toBeInTheDocument()
+
+    await user.click(screen.getByRole("button", { name: "吊销" }))
+    await user.click(screen.getByRole("button", { name: "吊销授权" }))
+
+    await waitFor(() => {
+      expect(meApi.revokeMcpGrant).toHaveBeenCalledWith("fam-agent-1")
+    })
+    expect(
+      await screen.findByText("该 Agent 还没有 MCP 连接")
+    ).toBeInTheDocument()
+    expect(useMcpGrantsStore.getState().grants).toEqual([])
   })
 })
