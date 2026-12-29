@@ -411,8 +411,10 @@ describe("cloudflare.config.ts：环境变量绑定解析", () => {
       writeFileSync(devVarsPath, "TABLE_PREFIX=wiki # local prefix\n")
       expect(resolveTablePrefix("development", devVarsPath)).toBe("wiki")
 
-      // .dev.vars 显式置空 TABLE_PREFIX= → ""（无前缀）
+      // .dev.vars 显式置空 TABLE_PREFIX= 或写保留字 none → ""（与 shell / CI 口径一致）
       writeFileSync(devVarsPath, "TABLE_PREFIX=\n")
+      expect(resolveTablePrefix("development", devVarsPath)).toBe("")
+      writeFileSync(devVarsPath, "TABLE_PREFIX=none\n")
       expect(resolveTablePrefix("development", devVarsPath)).toBe("")
 
       // shell 环境变量覆盖 .dev.vars
@@ -546,6 +548,40 @@ describe("部署护栏：assert-web-dist 与 deploy-worker", () => {
       "APP_VERSION"
     ]) {
       expect(res.stderr).toContain(name)
+    }
+  })
+
+  it("deploy-worker 禁止通过透传 --provision 绕过 --no-provision 护栏", () => {
+    const dir = mkdtempSync(path.join(tmpdir(), "ciki-deploy-provision-"))
+    mkdirSync(path.join(dir, "scripts"))
+    mkdirSync(path.join(dir, "web", "dist"), { recursive: true })
+    copyFileSync(
+      path.join(repoRoot, "scripts", "assert-web-dist.mjs"),
+      path.join(dir, "scripts", "assert-web-dist.mjs")
+    )
+    copyFileSync(
+      path.join(repoRoot, "scripts", "deploy-worker.mjs"),
+      path.join(dir, "scripts", "deploy-worker.mjs")
+    )
+    writeFileSync(path.join(dir, "web", "dist", "index.html"), "<html></html>")
+
+    for (const flag of ["--provision", "--provision=true"]) {
+      const res = spawnSync(
+        process.execPath,
+        [path.join(dir, "scripts", "deploy-worker.mjs"), flag],
+        {
+          env: {
+            PATH: process.env.PATH ?? "",
+            CLOUDFLARE_ACCOUNT_ID: "acct-unit-test",
+            D1_DATABASE_ID: "dbid-unit-test",
+            D1_DATABASE_NAME: "workerhub",
+            APP_VERSION: "v1.2.3"
+          },
+          encoding: "utf8"
+        }
+      )
+      expect(res.status).toBe(1)
+      expect(res.stderr).toContain(flag)
     }
   })
 })

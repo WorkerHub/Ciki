@@ -79,13 +79,13 @@ export function resolveTablePrefix(
   if (mode !== "development") {
     return resolveForCi(process.env.TABLE_PREFIX)
   }
-  if (process.env.TABLE_PREFIX !== undefined) {
-    const fromEnv = process.env.TABLE_PREFIX.trim()
-    return fromEnv === "" || fromEnv === NO_PREFIX_KEYWORD ? "" : fromEnv
-  }
-  const fromDevVars = readDevVarsValue(devVarsPath, "TABLE_PREFIX")
-  if (fromDevVars !== undefined) {
-    return fromDevVars.trim()
+  const raw =
+    process.env.TABLE_PREFIX !== undefined
+      ? process.env.TABLE_PREFIX
+      : readDevVarsValue(devVarsPath, "TABLE_PREFIX")
+  if (raw !== undefined) {
+    const trimmed = raw.trim()
+    return trimmed === "" || trimmed === NO_PREFIX_KEYWORD ? "" : trimmed
   }
   return DEFAULT_TABLE_PREFIX
 }

@@ -141,7 +141,7 @@ Array.from(crypto.getRandomValues(new Uint8Array(32)), (b) =>
 
 ### 5. 手动初始化数据库（可选 / 首次指定默认空间语言）
 
-通过 GitHub Actions 部署时，上一步流水线已经自动完成建表与迁移；如果你是手动执行 `pnpm --filter worker deploy`（须先 `pnpm build:web` 并设置 `CLOUDFLARE_ACCOUNT_ID` / `D1_DATABASE_ID` / `D1_DATABASE_NAME` / `APP_VERSION`）、或希望首次初始化时指定默认空间名称语言，可以通过以下任一方式调用初始化：
+通过 GitHub Actions 部署时，上一步流水线已经自动完成建表与迁移；如果你是手动执行 `pnpm --filter worker run deploy`（须先 `pnpm build:web` 并设置 `CLOUDFLARE_ACCOUNT_ID` / `D1_DATABASE_ID` / `D1_DATABASE_NAME` / `APP_VERSION`）、或希望首次初始化时指定默认空间名称语言，可以通过以下任一方式调用初始化：
 
 - 浏览器打开未初始化站点自动跳转的 `/setup` 页，填入 `SETUP_SECRET`（只放在请求头 `X-Setup-Secret`，不会进 URL）提交。
 - 或在本机终端用 curl 执行（输入不回显、不进命令历史）：
