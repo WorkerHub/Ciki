@@ -1,5 +1,5 @@
 /**
- * 手动 `pnpm --filter worker deploy` 护栏脚本：
+ * 手动 `pnpm --filter worker run deploy` 护栏脚本：
  * 1. 校验 `web/dist/index.html` 存在且非空，防止部署出没有前端静态资源的 Worker；
  * 2. 校验生产部署必填环境变量（CLOUDFLARE_ACCOUNT_ID / D1_DATABASE_ID /
  *    D1_DATABASE_NAME / APP_VERSION）已设置且非占位符，防止裸跑悄悄改掉线上绑定或版本；
@@ -58,8 +58,18 @@ const localCfBin = fileURLToPath(
   )
 )
 const extraArgs = process.argv.slice(2)
+const forbiddenProvisionArg = extraArgs.find(
+  (arg) => arg === "--provision" || arg.startsWith("--provision=")
+)
+if (forbiddenProvisionArg) {
+  console.error(
+    `手动部署已中止：禁止传入 ${forbiddenProvisionArg}（护栏强制启用 --no-provision，防止自动新建测试资源）。`
+  )
+  process.exit(1)
+}
+
 const cmd = existsSync(localCfBin) ? localCfBin : "cf"
-const cfArgs = ["deploy", "--no-provision", ...extraArgs]
+const cfArgs = ["deploy", ...extraArgs, "--no-provision"]
 
 const result = spawnSync(cmd, cfArgs, {
   cwd: workerDir,

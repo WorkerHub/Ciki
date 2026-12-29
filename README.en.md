@@ -141,7 +141,7 @@ The deploy workflow does five things in order: build the frontend → validate r
 
 ### 5. Manual database initialization (optional / custom default-space language)
 
-When deploying via GitHub Actions, step 4 already initializes and migrates the database automatically. If you deploy manually with `pnpm --filter worker deploy` (requires building the web app first and setting `CLOUDFLARE_ACCOUNT_ID`, `D1_DATABASE_ID`, `D1_DATABASE_NAME`, and `APP_VERSION`) or want to pick the initial default-space language on a brand-new database, you can run setup via either option:
+When deploying via GitHub Actions, step 4 already initializes and migrates the database automatically. If you deploy manually with `pnpm --filter worker run deploy` (requires building the web app first and setting `CLOUDFLARE_ACCOUNT_ID`, `D1_DATABASE_ID`, `D1_DATABASE_NAME`, and `APP_VERSION`) or want to pick the initial default-space language on a brand-new database, you can run setup via either option:
 
 - Open the uninitialized site in a browser (it redirects to `/setup`) and submit `SETUP_SECRET` (sent only in `X-Setup-Secret`, never in the URL).
 - Or run `curl` locally (input is not echoed and does not reach shell history):
