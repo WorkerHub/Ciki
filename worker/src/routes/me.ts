@@ -1188,6 +1188,7 @@ meRoutes.get("/mcp-grants", async (c) => {
       identityUserId: g.identityUserId,
       identityUsername: g.identityUsername,
       identityKind: g.identityKind,
+      identityActive: g.identityActive,
       accessLevel: g.scope.split(/\s+/).includes("ciki:write")
         ? "write"
         : "read",

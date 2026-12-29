@@ -81,6 +81,7 @@ export interface OAuthGrantSummary {
   identityUserId: number
   identityUsername: string
   identityKind: "human" | "agent"
+  identityActive: boolean
   scope: string
   createdAt: string
   lastUsedAt: string | null
@@ -212,6 +213,32 @@ export async function pruneExpiredOAuthAuthCodes(
 }
 
 // ── Tokens ───────────────────────────────────────────────────────────────────
+
+export async function insertOAuthAccessToken(
+  db: D1Database,
+  prefix: string,
+  access: Omit<OAuthTokenRow, "id" | "revoked_at" | "last_used_at">
+): Promise<void> {
+  await db
+    .prepare(
+      `INSERT INTO ${oauthTokensTable(prefix)}
+        (token_hash, kind, family_id, client_id, owner_user_id, identity_user_id,
+         scope, expires_at, revoked_at, last_used_at, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL, ?)`
+    )
+    .bind(
+      access.token_hash,
+      access.kind,
+      access.family_id,
+      access.client_id,
+      access.owner_user_id,
+      access.identity_user_id,
+      access.scope,
+      access.expires_at,
+      access.created_at
+    )
+    .run()
+}
 
 export async function insertOAuthTokenPair(
   db: D1Database,
@@ -417,7 +444,11 @@ export async function touchOAuthToken(
     .run()
 }
 
-/** 某 owner 名下全部仍有效的 MCP 授权（按家族聚合，供设置页展示，规格 §4.4）。 */
+/**
+ * 某 owner 名下全部未吊销且未过期的 MCP 授权（按家族严格聚合为一行，供设置页展示与吊销）：
+ * - 即使 bot 已被停用仍保留展示并标记 `identityActive=false`，方便 owner 主动清理/吊销；
+ * - 同一家族在 refresh 收窄 scope 后仍只显示一行，展示该家族当前有效令牌中的最高权限。
+ */
 export async function listOwnerOAuthGrants(
   db: D1Database,
   prefix: string,
@@ -432,7 +463,9 @@ export async function listOwnerOAuthGrants(
               t.identity_user_id AS identityUserId,
               u.username AS identityUsername,
               u.kind AS identityKind,
-              t.scope AS scope,
+              CASE WHEN u.is_active = 1 AND u.approval_status = 'approved' THEN 1 ELSE 0 END AS identityActive,
+              CASE WHEN MAX(CASE WHEN t.scope LIKE '%ciki:write%' THEN 1 ELSE 0 END) = 1
+                   THEN 'ciki:write' ELSE 'ciki:read' END AS scope,
               MIN(t.created_at) AS createdAt,
               MAX(t.last_used_at) AS lastUsedAt
          FROM ${oauthTokensTable(prefix)} t
@@ -441,15 +474,18 @@ export async function listOwnerOAuthGrants(
         WHERE t.owner_user_id = ?
           AND t.revoked_at IS NULL
           AND t.expires_at > ?
-          AND u.is_active = 1
-          AND u.approval_status = 'approved'
         GROUP BY t.family_id, t.client_id, c.client_name,
-                 t.identity_user_id, u.username, u.kind, t.scope
+                 t.identity_user_id, u.username, u.kind, u.is_active, u.approval_status
         ORDER BY MIN(t.created_at) DESC`
     )
     .bind(ownerUserId, nowSec)
-    .all<OAuthGrantSummary>()
-  return rows.results
+    .all<
+      Omit<OAuthGrantSummary, "identityActive"> & { identityActive: number }
+    >()
+  return rows.results.map((r) => ({
+    ...r,
+    identityActive: r.identityActive === 1
+  }))
 }
 
 /** 删除某用户（owner 或 agent）名下的全部 OAuth 授权码与令牌（账号彻底删除级联，规格 §4.4）。 */

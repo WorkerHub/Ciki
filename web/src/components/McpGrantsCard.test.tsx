@@ -25,7 +25,7 @@ describe("McpGrantsCard", () => {
     vi.mocked(meApi.revokeMcpGrant).mockReset()
   })
 
-  it("展示 MCP 授权列表并在确认后调用吊销接口", async () => {
+  it("展示 MCP 授权列表（含已停用 Agent 标注与可复制接入地址）并在确认后调用吊销接口", async () => {
     const user = userEvent.setup()
     vi.mocked(meApi.mcpGrants)
       .mockResolvedValueOnce({
@@ -37,6 +37,7 @@ describe("McpGrantsCard", () => {
             identityUserId: 2,
             identityUsername: "doc-sync-bot",
             identityKind: "agent",
+            identityActive: false,
             accessLevel: "write",
             scope: "ciki:write",
             createdAt: "2026-12-29T10:00:00.000Z",
@@ -52,6 +53,10 @@ describe("McpGrantsCard", () => {
     expect(await screen.findByText("Gemini")).toBeInTheDocument()
     expect(screen.getByText("读写")).toBeInTheDocument()
     expect(screen.getByText("Agent：doc-sync-bot")).toBeInTheDocument()
+    expect(screen.getByText("已停用")).toBeInTheDocument()
+    expect(
+      screen.getByRole("button", { name: "复制 MCP 服务器地址" })
+    ).toBeInTheDocument()
 
     await user.click(screen.getByRole("button", { name: "吊销" }))
     await user.click(screen.getByRole("button", { name: "吊销授权" }))
@@ -61,6 +66,9 @@ describe("McpGrantsCard", () => {
     })
     expect(
       await screen.findByText("还没有已授权的 MCP 客户端")
+    ).toBeInTheDocument()
+    expect(
+      screen.getByText(/在 MCP 客户端中添加服务器地址 .*\/mcp/)
     ).toBeInTheDocument()
   })
 })

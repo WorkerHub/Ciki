@@ -51,6 +51,20 @@ function extractHiddenInput(html: string, name: string): string {
   return m[1]
 }
 
+function extractMetaRefreshUrl(html: string): string {
+  const m =
+    /<meta\s+http-equiv="refresh"\s+content="0;\s*url=([^"]+)"\s*\/>/i.exec(
+      html
+    )
+  if (!m) throw new Error("Missing meta refresh tag in authorize POST response")
+  return m[1]
+    .replaceAll("&amp;", "&")
+    .replaceAll("&quot;", '"')
+    .replaceAll("&#39;", "'")
+    .replaceAll("&lt;", "<")
+    .replaceAll("&gt;", ">")
+}
+
 async function completeOAuthFlow(
   env: Env,
   options: {
@@ -96,10 +110,11 @@ async function completeOAuthFlow(
     }
   )
   expect(getRes.status).toBe(200)
-  const expectedRedirectOrigin = new URL(options.redirectUri).origin
+  // consent 页保持严格 form-action 'self'（不放宽到 https:，重定向改走 meta refresh 中间页）
   expect(getRes.headers.get("content-security-policy")).toContain(
-    `form-action 'self' ${expectedRedirectOrigin}`
+    "form-action 'self'"
   )
+  expect(getRes.headers.get("content-security-policy")).not.toContain("https:")
   const html = await getRes.text()
   const csrfToken = extractHiddenInput(html, "csrf_token")
 
@@ -132,8 +147,13 @@ async function completeOAuthFlow(
     },
     body: form.toString()
   })
-  expect(postRes.status).toBe(302)
-  const location = postRes.headers.get("location") ?? ""
+  // P0 修复：返回 200 中间页 + meta refresh（避开 Chrome 表单 302 重定向链 CSP form-action 拦截）
+  expect(postRes.status).toBe(200)
+  expect(postRes.headers.get("location")).toBeNull()
+  const postHtml = await postRes.text()
+  expect(postHtml).not.toContain("<script")
+  const location = extractMetaRefreshUrl(postHtml)
+  expect(postHtml).toContain(`href="${location.replaceAll("&", "&amp;")}"`)
   const redirectUrl = new URL(location)
   expect(redirectUrl.searchParams.get("state")).toBe(state)
   const code = redirectUrl.searchParams.get("code") ?? ""
@@ -420,8 +440,9 @@ describe("DCR 注册与 OAuth 2.1 安全校验", () => {
         decision: "approve"
       }).toString()
     })
+    expect(approveBadVer.status).toBe(200)
     const codeForWrongVerifier = new URL(
-      approveBadVer.headers.get("location")!
+      extractMetaRefreshUrl(await approveBadVer.text())
     ).searchParams.get("code")!
 
     const wrongVerifierRes = await request(env, "/oauth/token", {
@@ -467,8 +488,9 @@ describe("DCR 注册与 OAuth 2.1 安全校验", () => {
         decision: "approve"
       }).toString()
     })
+    expect(approveExp.status).toBe(200)
     const expiredCode = new URL(
-      approveExp.headers.get("location")!
+      extractMetaRefreshUrl(await approveExp.text())
     ).searchParams.get("code")!
     await env.DB.prepare(
       `UPDATE ${oauthAuthCodesTable("ciki_")} SET expires_at = 1`
@@ -856,18 +878,49 @@ describe("MCP 端到端：11 个工具、bot 权限隔离、富节点保护、�
     expect(readRichJson.data.content_json.content[1].type).toBe("htmlEmbed")
     expect(readRichJson.data.content_json.content[2].type).toBe("heading")
 
-    // 只改标题对富节点页同样可用
+    // 只改标题对富节点页同样可用，且按规格 §8.2 生成新修订并递增 version_no
     const renamedRich = await callTool(
       env,
       rwGrant.accessToken,
       "update_page",
       {
         page_id: richPage.id,
-        title: "富节点页（已改名）"
+        title: "富节点页（已改名）",
+        expected_version_no: 2
       }
     )
     expect(renamedRich.isError).toBe(false)
     expect(renamedRich.data.title).toBe("富节点页（已改名）")
+    expect(renamedRich.data.version_no).toBe(3)
+
+    // 改名后旧 expected_version_no=2 必须报并发冲突，且版本历史记为 via Gemini
+    const staleAfterRename = await callTool(
+      env,
+      rwGrant.accessToken,
+      "update_page",
+      {
+        page_id: richPage.id,
+        title: "过期版本改名",
+        expected_version_no: 2
+      }
+    )
+    expect(staleAfterRename.isError).toBe(true)
+    expect(staleAfterRename.data.error).toBe("CONFLICT")
+    expect(staleAfterRename.data.current_version_no).toBe(3)
+
+    const richRevsRes = await request(
+      env,
+      `/api/pages/${richPage.id}/revisions`,
+      { headers: { cookie: memberCookie } }
+    )
+    const richRevs = (await richRevsRes.json()) as Array<{
+      versionNo: number
+      title: string
+      viaClientName: string | null
+    }>
+    expect(richRevs[0].versionNo).toBe(3)
+    expect(richRevs[0].title).toBe("富节点页（已改名）")
+    expect(richRevs[0].viaClientName).toBe("Gemini")
 
     // 评论 + via 展示 + 通知（发给人类页面作者 alice，绝不发给 bot）
     const commentCreated = await callTool(
@@ -935,7 +988,7 @@ describe("MCP 端到端：11 个工具、bot 权限隔离、富节点保护、�
     )
     expect(restoreRes.status).toBe(200)
 
-    // 停用 bot 后 MCP token 立即失效
+    // 停用 bot 后 MCP token 立即失效，但设置页授权列表仍展示该条并标 identityActive=false，方便吊销
     await jsonRequest(
       env,
       "PATCH",
@@ -946,7 +999,19 @@ describe("MCP 端到端：11 个工具、bot 权限隔离、富节点保护、�
     const afterDisable = await mcpRpc(env, rwGrant.accessToken, "ping")
     expect(afterDisable.res.status).toBe(401)
 
-    // 重新启用 bot 后，通过设置页 API 吊销授权，token 再次立即失效
+    const disabledGrantsRes = await request(env, "/api/me/mcp-grants", {
+      headers: { cookie: memberCookie }
+    })
+    expect(disabledGrantsRes.status).toBe(200)
+    const disabledGrants = (await disabledGrantsRes.json()) as {
+      grants: Array<{ id: string; identityActive: boolean; clientName: string }>
+    }
+    expect(disabledGrants.grants.length).toBeGreaterThanOrEqual(1)
+    expect(disabledGrants.grants.some((g) => g.identityActive === false)).toBe(
+      true
+    )
+
+    // 重新启用 bot 后，执行一次降权 refresh（ciki:write → ciki:read）验证同一 family 仍聚合为一行
     await jsonRequest(
       env,
       "PATCH",
@@ -954,14 +1019,35 @@ describe("MCP 端到端：11 个工具、bot 权限隔离、富节点保护、�
       { isActive: true },
       memberCookie
     )
+    const downscopeRes = await request(env, "/oauth/token", {
+      method: "POST",
+      headers: { "content-type": "application/x-www-form-urlencoded" },
+      body: new URLSearchParams({
+        grant_type: "refresh_token",
+        client_id: client.client_id,
+        client_secret: client.client_secret ?? "",
+        refresh_token: rwGrant.refreshToken,
+        scope: "ciki:read"
+      }).toString()
+    })
+    expect(downscopeRes.status).toBe(200)
+
     const grantsRes = await request(env, "/api/me/mcp-grants", {
       headers: { cookie: memberCookie }
     })
     expect(grantsRes.status).toBe(200)
     const grantsBody = (await grantsRes.json()) as {
-      grants: Array<{ id: string; clientName: string; accessLevel: string }>
+      grants: Array<{
+        id: string
+        clientName: string
+        accessLevel: string
+        identityActive: boolean
+      }>
     }
-    expect(grantsBody.grants.length).toBeGreaterThanOrEqual(1)
+    // 同一 family 降权刷新后仍聚合为 1 行，展示当前最高权限
+    expect(grantsBody.grants).toHaveLength(1)
+    expect(grantsBody.grants[0].accessLevel).toBe("write")
+    expect(grantsBody.grants[0].identityActive).toBe(true)
     for (const g of grantsBody.grants) {
       const del = await request(env, `/api/me/mcp-grants/${g.id}`, {
         method: "DELETE",
@@ -971,5 +1057,145 @@ describe("MCP 端到端：11 个工具、bot 权限隔离、富节点保护、�
     }
     const afterRevoke = await mcpRpc(env, rwGrant.accessToken, "ping")
     expect(afterRevoke.res.status).toBe(401)
+  })
+
+  it("P0 拒绝授权返回 meta-refresh error=access_denied；P1 /oauth/authorize 限流且不信任伪造 XFF；P2 强制执行 DCR grant_types", async () => {
+    const { env } = await initializedContext()
+    const adminCookie = await adminSession(env)
+
+    // 1. 仅注册 authorization_code（不含 refresh_token）的客户端
+    const { res: regRes, data: noRefreshClient } = await registerClient(env, {
+      client_name: "AuthCodeOnly",
+      redirect_uris: ["https://client.example/cb"],
+      grant_types: ["authorization_code"],
+      token_endpoint_auth_method: "none"
+    })
+    expect(regRes.status).toBe(201)
+
+    const verifier =
+      "only_code_verifier_0123456789abcdefghijklmnopqrstuvwxyzABCDEFG"
+    const challenge = await computePkceS256(verifier)
+
+    // 拒绝授权 → 返回 200 meta-refresh 页并携带 error=access_denied & state
+    const getDeny = await request(
+      env,
+      `/oauth/authorize?response_type=code&client_id=${noRefreshClient.client_id}&redirect_uri=${encodeURIComponent("https://client.example/cb")}&scope=ciki%3Aread&state=deny-st&code_challenge=${challenge}&code_challenge_method=S256`,
+      { headers: { cookie: adminCookie } }
+    )
+    expect(getDeny.status).toBe(200)
+    const denyCsrf = extractHiddenInput(await getDeny.text(), "csrf_token")
+    const postDeny = await request(env, "/oauth/authorize", {
+      method: "POST",
+      headers: {
+        cookie: adminCookie,
+        "content-type": "application/x-www-form-urlencoded",
+        origin: "http://localhost"
+      },
+      body: new URLSearchParams({
+        client_id: noRefreshClient.client_id,
+        redirect_uri: "https://client.example/cb",
+        response_type: "code",
+        scope: "ciki:read",
+        state: "deny-st",
+        code_challenge: challenge,
+        code_challenge_method: "S256",
+        resource: "",
+        csrf_token: denyCsrf,
+        decision: "deny"
+      }).toString()
+    })
+    expect(postDeny.status).toBe(200)
+    const denyUrl = new URL(extractMetaRefreshUrl(await postDeny.text()))
+    expect(denyUrl.searchParams.get("error")).toBe("access_denied")
+    expect(denyUrl.searchParams.get("state")).toBe("deny-st")
+
+    // 同意授权换 token：不发 refresh_token，且请求 refresh_token grant 报 unauthorized_client
+    const getApprove = await request(
+      env,
+      `/oauth/authorize?response_type=code&client_id=${noRefreshClient.client_id}&redirect_uri=${encodeURIComponent("https://client.example/cb")}&scope=ciki%3Aread&state=ok-st&code_challenge=${challenge}&code_challenge_method=S256`,
+      { headers: { cookie: adminCookie } }
+    )
+    const approveHtml = await getApprove.text()
+    const approveCsrf = extractHiddenInput(approveHtml, "csrf_token")
+    const identityId =
+      /name="identity_user_id"\s+value="(\d+)"\s+checked/.exec(
+        approveHtml
+      )?.[1] ?? "1"
+    const postApprove = await request(env, "/oauth/authorize", {
+      method: "POST",
+      headers: {
+        cookie: adminCookie,
+        "content-type": "application/x-www-form-urlencoded",
+        origin: "http://localhost"
+      },
+      body: new URLSearchParams({
+        client_id: noRefreshClient.client_id,
+        redirect_uri: "https://client.example/cb",
+        response_type: "code",
+        scope: "ciki:read",
+        state: "ok-st",
+        code_challenge: challenge,
+        code_challenge_method: "S256",
+        resource: "",
+        csrf_token: approveCsrf,
+        identity_user_id: identityId,
+        granted_scope: "ciki:read",
+        decision: "approve"
+      }).toString()
+    })
+    const okCode = new URL(
+      extractMetaRefreshUrl(await postApprove.text())
+    ).searchParams.get("code")!
+
+    const tokRes = await request(env, "/oauth/token", {
+      method: "POST",
+      headers: { "content-type": "application/x-www-form-urlencoded" },
+      body: new URLSearchParams({
+        grant_type: "authorization_code",
+        client_id: noRefreshClient.client_id,
+        code: okCode,
+        redirect_uri: "https://client.example/cb",
+        code_verifier: verifier
+      }).toString()
+    })
+    expect(tokRes.status).toBe(200)
+    const tokJson = (await tokRes.json()) as Record<string, unknown>
+    expect(tokJson.access_token).toBeTruthy()
+    expect(tokJson.refresh_token).toBeUndefined()
+
+    const unauthorizedRefresh = await request(env, "/oauth/token", {
+      method: "POST",
+      headers: { "content-type": "application/x-www-form-urlencoded" },
+      body: new URLSearchParams({
+        grant_type: "refresh_token",
+        client_id: noRefreshClient.client_id,
+        refresh_token: "ciki_rt_fake"
+      }).toString()
+    })
+    expect(unauthorizedRefresh.status).toBe(400)
+    expect(((await unauthorizedRefresh.json()) as any).error).toBe(
+      "unauthorized_client"
+    )
+
+    // 2. /oauth/authorize POST 限流（30/min），且变更 x-forwarded-for 无法绕过（只认 cf-connecting-ip）
+    for (let i = 0; i < 30; i += 1) {
+      const r = await request(env, "/oauth/authorize", {
+        method: "POST",
+        headers: {
+          "cf-connecting-ip": "203.0.113.55",
+          "x-forwarded-for": `198.51.100.${i}`
+        }
+      })
+      expect(r.status).not.toBe(429)
+    }
+    const limited = await request(env, "/oauth/authorize", {
+      method: "POST",
+      headers: {
+        "cf-connecting-ip": "203.0.113.55",
+        "x-forwarded-for": "198.51.100.250"
+      }
+    })
+    expect(limited.status).toBe(429)
+    expect(limited.headers.get("retry-after")).toBeTruthy()
   })
 })

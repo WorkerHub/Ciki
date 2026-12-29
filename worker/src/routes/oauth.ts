@@ -12,7 +12,7 @@ import type { Context } from "hono"
 import { Hono } from "hono"
 import { getCookie } from "hono/cookie"
 import { randomToken, sha256Hex } from "../core/auth"
-import { consumeCounter, readCounterWindow } from "../core/counters"
+import { consumeCounter } from "../core/counters"
 import {
   ACCESS_TOKEN_TTL_SECONDS,
   AUTH_CODE_TTL_SECONDS,
@@ -26,6 +26,9 @@ import {
   escapeHtml,
   isValidCodeChallenge,
   OAUTH_AUTH_METHODS,
+  OAUTH_AUTHORIZE_GET_RATE_LIMIT_MAX,
+  OAUTH_AUTHORIZE_POST_RATE_LIMIT_MAX,
+  OAUTH_AUTHORIZE_RATE_LIMIT_WINDOW_SECONDS,
   OAUTH_GRANT_TYPES,
   OAUTH_RESPONSE_TYPES,
   OAUTH_SCOPE_READ,
@@ -34,6 +37,7 @@ import {
   OAUTH_TOKEN_RATE_LIMIT_WINDOW_SECONDS,
   parseBasicAuth,
   parseOAuthScopes,
+  parseStoredGrantTypes,
   parseStoredRedirectUris,
   REFRESH_TOKEN_TTL_SECONDS,
   scopeIncludesWrite,
@@ -50,6 +54,7 @@ import {
   findActiveOAuthToken,
   findOAuthClient,
   findOAuthTokenByHash,
+  insertOAuthAccessToken,
   insertOAuthAuthCode,
   insertOAuthClient,
   insertOAuthTokenPair,
@@ -76,23 +81,47 @@ export const oauthRoutes = new Hono<HonoEnv>()
 const MAX_CLIENT_NAME_LENGTH = 100
 const MAX_REDIRECT_URIS = 20
 
-const BASE_CSP =
-  "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'"
+const CONSENT_CSP =
+  "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'"
 
-function buildConsentCsp(redirectUri?: string): string {
-  if (!redirectUri) {
-    return `${BASE_CSP}; form-action 'self'`
-  }
-  const redirectOrigin = new URL(redirectUri).origin
-  return `${BASE_CSP}; form-action 'self' ${redirectOrigin}`
+/**
+ * 仅信任 Cloudflare 边缘注入的 `cf-connecting-ip`；绝不信任可由客户端伪造的
+ * `x-forwarded-for`，无边缘头（本地开发/单测）时统一落到 `"unknown"`。
+ */
+function clientIp(c: Context<HonoEnv>): string {
+  const cfIp = c.req.header("cf-connecting-ip")?.trim()
+  return cfIp || "unknown"
 }
 
-function clientIp(c: Context<HonoEnv>): string {
-  return (
-    c.req.header("cf-connecting-ip") ??
-    c.req.header("x-forwarded-for")?.split(",")[0]?.trim() ??
-    "unknown"
-  )
+/** 原子限流：先自增再判定，消除并发「先读后写」超限窗口。 */
+async function checkAtomicRateLimit(
+  db: D1Database,
+  prefix: string,
+  options: {
+    action: string
+    ip?: string
+    account?: string
+    windowSeconds: number
+    max: number
+  }
+): Promise<{ limited: false } | { limited: true; retryAfter: number }> {
+  const state = await consumeCounter(db, prefix, {
+    action: options.action,
+    ip: options.ip,
+    account: options.account,
+    windowSeconds: options.windowSeconds
+  })
+  if (state.count > options.max) {
+    const nowSec = Math.floor(Date.now() / 1000)
+    return {
+      limited: true,
+      retryAfter: Math.max(
+        1,
+        state.windowStart + options.windowSeconds - nowSec
+      )
+    }
+  }
+  return { limited: false }
 }
 
 function oauthJson(
@@ -108,14 +137,13 @@ function oauthJson(
 function renderHtml(
   c: Context<HonoEnv>,
   html: string,
-  status: 200 | 400 | 401 | 403 = 200,
-  csp = buildConsentCsp()
+  status: 200 | 400 | 401 | 403 | 429 = 200
 ) {
   return c.newResponse(html, status, {
     "Content-Type": "text/html; charset=utf-8",
     "Cache-Control": "no-store",
     Pragma: "no-cache",
-    "Content-Security-Policy": csp
+    "Content-Security-Policy": CONSENT_CSP
   })
 }
 
@@ -123,7 +151,7 @@ function renderErrorPage(
   c: Context<HonoEnv>,
   title: string,
   message: string,
-  status: 400 | 401 | 403 = 400
+  status: 400 | 401 | 403 | 429 = 400
 ) {
   const html = `<!doctype html>
 <html lang="zh-CN">
@@ -146,6 +174,45 @@ function renderErrorPage(
 </body>
 </html>`
   return renderHtml(c, html, status)
+}
+
+/**
+ * 表单提交后的外部跳转中间页（P0 修复）：
+ * Chrome 对 `<form>` 提交触发的 302 重定向链全程检查 CSP `form-action`（包括
+ * Google/Gemini 侧二次跳转后的最终落点）。改为返回 200 中间页并通过
+ * `<meta http-equiv="refresh">` 跳转（非表单提交，不受 `form-action` 限制、无需放行
+ * inline script，同时提供手动「继续」兜底链接）。
+ */
+function renderMetaRedirectPage(
+  c: Context<HonoEnv>,
+  targetUrl: string,
+  options: { title: string; message: string; buttonLabel: string }
+) {
+  const safeUrl = escapeHtml(targetUrl)
+  const html = `<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <meta http-equiv="refresh" content="0; url=${safeUrl}" />
+  <title>${escapeHtml(options.title)} · Ciki</title>
+  <style>
+    body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; background: #f8fafc; color: #0f172a; margin: 0; padding: 32px 16px; display: flex; justify-content: center; }
+    .card { max-width: 460px; width: 100%; background: #fff; border: 1px solid #e2e8f0; border-radius: 12px; padding: 24px; box-shadow: 0 2px 10px rgba(15,23,42,.04); }
+    h1 { font-size: 18px; margin: 0 0 8px; }
+    p { font-size: 14px; color: #475569; margin: 0 0 18px; line-height: 1.6; }
+    a.btn { display: inline-block; background: #0f172a; color: #fff; text-decoration: none; border-radius: 8px; padding: 10px 18px; font-size: 14px; font-weight: 600; }
+  </style>
+</head>
+<body>
+  <main class="card">
+    <h1>${escapeHtml(options.title)}</h1>
+    <p>${escapeHtml(options.message)}</p>
+    <a class="btn" href="${safeUrl}">${escapeHtml(options.buttonLabel)}</a>
+  </main>
+</body>
+</html>`
+  return renderHtml(c, html, 200)
 }
 
 /** 读取 application/x-www-form-urlencoded 或 application/json 请求体。 */
@@ -207,14 +274,14 @@ oauthRoutes.use("*", async (c, next) => {
 oauthRoutes.post("/register", async (c) => {
   const prefix = getTablePrefix(c.env)
   const ip = clientIp(c)
-  const windowState = await readCounterWindow(
-    c.env.DB,
-    prefix,
-    { action: "oauth_dcr", ip },
-    DCR_RATE_LIMIT_WINDOW_SECONDS
-  )
-  if (windowState.count >= DCR_RATE_LIMIT_MAX) {
-    c.header("Retry-After", String(windowState.retryAfter))
+  const rate = await checkAtomicRateLimit(c.env.DB, prefix, {
+    action: "oauth_dcr",
+    ip,
+    windowSeconds: DCR_RATE_LIMIT_WINDOW_SECONDS,
+    max: DCR_RATE_LIMIT_MAX
+  })
+  if (rate.limited) {
+    c.header("Retry-After", String(rate.retryAfter))
     return oauthJson(
       c,
       {
@@ -225,11 +292,6 @@ oauthRoutes.post("/register", async (c) => {
       429
     )
   }
-  await consumeCounter(c.env.DB, prefix, {
-    action: "oauth_dcr",
-    ip,
-    windowSeconds: DCR_RATE_LIMIT_WINDOW_SECONDS
-  })
 
   const body = await readJsonBody<Record<string, unknown>>(c)
   if (!body || typeof body !== "object" || Array.isArray(body)) {
@@ -794,6 +856,24 @@ function renderConsentPage(
 }
 
 oauthRoutes.get("/authorize", async (c) => {
+  const prefix = getTablePrefix(c.env)
+  const ip = clientIp(c)
+  const rate = await checkAtomicRateLimit(c.env.DB, prefix, {
+    action: "oauth_authorize_get",
+    ip,
+    windowSeconds: OAUTH_AUTHORIZE_RATE_LIMIT_WINDOW_SECONDS,
+    max: OAUTH_AUTHORIZE_GET_RATE_LIMIT_MAX
+  })
+  if (rate.limited) {
+    c.header("Retry-After", String(rate.retryAfter))
+    return renderErrorPage(
+      c,
+      "请求过于频繁",
+      "授权页面访问次数过多，请稍后重试。",
+      429
+    )
+  }
+
   const url = new URL(c.req.url)
   const validation = await validateAuthorizeParams(c, {
     clientId: url.searchParams.get("client_id") ?? "",
@@ -814,7 +894,6 @@ oauthRoutes.get("/authorize", async (c) => {
   }
 
   // 未登录：跳现有登录页，登录成功后完整保留参数回到本授权请求
-  const prefix = getTablePrefix(c.env)
   const sessionToken = getCookie(c, SESSION_COOKIE)
   const session = sessionToken
     ? await findSession(c.env.DB, prefix, sessionToken)
@@ -841,12 +920,29 @@ oauthRoutes.get("/authorize", async (c) => {
   return renderHtml(
     c,
     renderConsentPage(validation.value, identities, csrfToken),
-    200,
-    buildConsentCsp(validation.value.redirectUri)
+    200
   )
 })
 
 oauthRoutes.post("/authorize", async (c) => {
+  const prefix = getTablePrefix(c.env)
+  const ip = clientIp(c)
+  const rate = await checkAtomicRateLimit(c.env.DB, prefix, {
+    action: "oauth_authorize_post",
+    ip,
+    windowSeconds: OAUTH_AUTHORIZE_RATE_LIMIT_WINDOW_SECONDS,
+    max: OAUTH_AUTHORIZE_POST_RATE_LIMIT_MAX
+  })
+  if (rate.limited) {
+    c.header("Retry-After", String(rate.retryAfter))
+    return renderErrorPage(
+      c,
+      "请求过于频繁",
+      "授权提交次数过多，请稍后重试。",
+      429
+    )
+  }
+
   // 同源 CSRF 校验（沿用现有会话 CSRF 口径）
   const url = new URL(c.req.url)
   const originHeader = c.req.header("origin")
@@ -871,7 +967,6 @@ oauthRoutes.post("/authorize", async (c) => {
     }
   }
 
-  const prefix = getTablePrefix(c.env)
   const sessionToken = getCookie(c, SESSION_COOKIE)
   const session = sessionToken
     ? await findSession(c.env.DB, prefix, sessionToken)
@@ -902,7 +997,11 @@ oauthRoutes.post("/authorize", async (c) => {
   })
   if (!validation.ok) {
     if (validation.kind === "redirect") {
-      return c.redirect(validation.location, 302)
+      return renderMetaRedirectPage(c, validation.location, {
+        title: "授权参数无效",
+        message: "正在返回客户端以报告授权错误，如未自动跳转请点击下方按钮。",
+        buttonLabel: "返回客户端"
+      })
     }
     return renderErrorPage(c, validation.title, validation.message, 400)
   }
@@ -923,14 +1022,17 @@ oauthRoutes.post("/authorize", async (c) => {
 
   const decision = params.decision ?? "deny"
   if (decision !== "approve") {
-    return c.redirect(
-      buildOAuthRedirectUrl(validation.value.redirectUri, {
-        error: "access_denied",
-        error_description: "The user denied the authorization request.",
-        state: validation.value.state
-      }),
-      302
-    )
+    const denyTarget = buildOAuthRedirectUrl(validation.value.redirectUri, {
+      error: "access_denied",
+      error_description: "The user denied the authorization request.",
+      state: validation.value.state
+    })
+    return renderMetaRedirectPage(c, denyTarget, {
+      title: "已拒绝授权",
+      message:
+        "你已拒绝本次授权请求，正在返回客户端。如未自动跳转请点击下方按钮。",
+      buttonLabel: "返回客户端"
+    })
   }
 
   // 校验所选操作身份：必须是本人或本人名下启用中的 agent
@@ -982,13 +1084,15 @@ oauthRoutes.post("/authorize", async (c) => {
   // 顺手清理过期授权码
   await pruneExpiredOAuthAuthCodes(c.env.DB, prefix, nowSec).catch(() => {})
 
-  return c.redirect(
-    buildOAuthRedirectUrl(validation.value.redirectUri, {
-      code,
-      state: validation.value.state
-    }),
-    302
-  )
+  const approveTarget = buildOAuthRedirectUrl(validation.value.redirectUri, {
+    code,
+    state: validation.value.state
+  })
+  return renderMetaRedirectPage(c, approveTarget, {
+    title: "授权成功",
+    message: `正在返回 ${validation.value.client.client_name} 完成连接，如未自动跳转请点击下方按钮。`,
+    buttonLabel: "继续返回客户端"
+  })
 })
 
 // ── 客户端鉴权公共提取 ────────────────────────────────────────────────────────
@@ -1039,13 +1143,13 @@ async function authenticateOAuthClient(
 oauthRoutes.post("/token", async (c) => {
   const prefix = getTablePrefix(c.env)
   const ip = clientIp(c)
-  const rate = await readCounterWindow(
-    c.env.DB,
-    prefix,
-    { action: "oauth_token", ip },
-    OAUTH_TOKEN_RATE_LIMIT_WINDOW_SECONDS
-  )
-  if (rate.count >= OAUTH_TOKEN_RATE_LIMIT_MAX) {
+  const rate = await checkAtomicRateLimit(c.env.DB, prefix, {
+    action: "oauth_token",
+    ip,
+    windowSeconds: OAUTH_TOKEN_RATE_LIMIT_WINDOW_SECONDS,
+    max: OAUTH_TOKEN_RATE_LIMIT_MAX
+  })
+  if (rate.limited) {
     c.header("Retry-After", String(rate.retryAfter))
     return oauthJson(
       c,
@@ -1056,11 +1160,6 @@ oauthRoutes.post("/token", async (c) => {
       429
     )
   }
-  await consumeCounter(c.env.DB, prefix, {
-    action: "oauth_token",
-    ip,
-    windowSeconds: OAUTH_TOKEN_RATE_LIMIT_WINDOW_SECONDS
-  })
 
   const params = await readOAuthParams(c)
   if (!params) {
@@ -1087,9 +1186,24 @@ oauthRoutes.post("/token", async (c) => {
   }
   const client = clientAuth.client
   const grantType = params.grant_type ?? ""
+  const allowedGrants = parseStoredGrantTypes(client.grant_types)
   const now = new Date()
   const nowSec = Math.floor(now.getTime() / 1000)
   const nowIso = now.toISOString()
+
+  if (
+    (grantType === "authorization_code" || grantType === "refresh_token") &&
+    !allowedGrants.includes(grantType)
+  ) {
+    return oauthJson(
+      c,
+      {
+        error: "unauthorized_client",
+        error_description: `Client is not registered for grant_type '${grantType}'.`
+      },
+      400
+    )
+  }
 
   if (grantType === "authorization_code") {
     const code = params.code ?? ""
@@ -1182,38 +1296,63 @@ oauthRoutes.post("/token", async (c) => {
 
     const familyId = crypto.randomUUID()
     const accessToken = `ciki_at_${randomToken(32)}`
-    const refreshToken = `ciki_rt_${randomToken(32)}`
-    const [accessHash, refreshHash] = await Promise.all([
-      sha256Hex(accessToken),
-      sha256Hex(refreshToken)
-    ])
+    const accessHash = await sha256Hex(accessToken)
+    const issueRefresh = allowedGrants.includes("refresh_token")
 
-    await insertOAuthTokenPair(
-      c.env.DB,
-      prefix,
-      {
-        token_hash: accessHash,
-        kind: "access",
-        family_id: familyId,
-        client_id: client.client_id,
-        owner_user_id: authCode.owner_user_id,
-        identity_user_id: authCode.identity_user_id,
-        scope: authCode.scope,
-        expires_at: nowSec + ACCESS_TOKEN_TTL_SECONDS,
-        created_at: nowIso
-      },
-      {
-        token_hash: refreshHash,
-        kind: "refresh",
-        family_id: familyId,
-        client_id: client.client_id,
-        owner_user_id: authCode.owner_user_id,
-        identity_user_id: authCode.identity_user_id,
-        scope: authCode.scope,
-        expires_at: nowSec + REFRESH_TOKEN_TTL_SECONDS,
-        created_at: nowIso
-      }
-    )
+    if (issueRefresh) {
+      const refreshToken = `ciki_rt_${randomToken(32)}`
+      const refreshHash = await sha256Hex(refreshToken)
+      await insertOAuthTokenPair(
+        c.env.DB,
+        prefix,
+        {
+          token_hash: accessHash,
+          kind: "access",
+          family_id: familyId,
+          client_id: client.client_id,
+          owner_user_id: authCode.owner_user_id,
+          identity_user_id: authCode.identity_user_id,
+          scope: authCode.scope,
+          expires_at: nowSec + ACCESS_TOKEN_TTL_SECONDS,
+          created_at: nowIso
+        },
+        {
+          token_hash: refreshHash,
+          kind: "refresh",
+          family_id: familyId,
+          client_id: client.client_id,
+          owner_user_id: authCode.owner_user_id,
+          identity_user_id: authCode.identity_user_id,
+          scope: authCode.scope,
+          expires_at: nowSec + REFRESH_TOKEN_TTL_SECONDS,
+          created_at: nowIso
+        }
+      )
+
+      return oauthJson(
+        c,
+        {
+          access_token: accessToken,
+          token_type: "Bearer",
+          expires_in: ACCESS_TOKEN_TTL_SECONDS,
+          refresh_token: refreshToken,
+          scope: authCode.scope
+        },
+        200
+      )
+    }
+
+    await insertOAuthAccessToken(c.env.DB, prefix, {
+      token_hash: accessHash,
+      kind: "access",
+      family_id: familyId,
+      client_id: client.client_id,
+      owner_user_id: authCode.owner_user_id,
+      identity_user_id: authCode.identity_user_id,
+      scope: authCode.scope,
+      expires_at: nowSec + ACCESS_TOKEN_TTL_SECONDS,
+      created_at: nowIso
+    })
 
     return oauthJson(
       c,
@@ -1221,7 +1360,6 @@ oauthRoutes.post("/token", async (c) => {
         access_token: accessToken,
         token_type: "Bearer",
         expires_in: ACCESS_TOKEN_TTL_SECONDS,
-        refresh_token: refreshToken,
         scope: authCode.scope
       },
       200
@@ -1409,13 +1547,13 @@ oauthRoutes.post("/token", async (c) => {
 oauthRoutes.post("/revoke", async (c) => {
   const prefix = getTablePrefix(c.env)
   const ip = clientIp(c)
-  const rate = await readCounterWindow(
-    c.env.DB,
-    prefix,
-    { action: "oauth_revoke", ip },
-    OAUTH_TOKEN_RATE_LIMIT_WINDOW_SECONDS
-  )
-  if (rate.count >= OAUTH_TOKEN_RATE_LIMIT_MAX) {
+  const rate = await checkAtomicRateLimit(c.env.DB, prefix, {
+    action: "oauth_revoke",
+    ip,
+    windowSeconds: OAUTH_TOKEN_RATE_LIMIT_WINDOW_SECONDS,
+    max: OAUTH_TOKEN_RATE_LIMIT_MAX
+  })
+  if (rate.limited) {
     c.header("Retry-After", String(rate.retryAfter))
     return oauthJson(
       c,
@@ -1426,11 +1564,6 @@ oauthRoutes.post("/revoke", async (c) => {
       429
     )
   }
-  await consumeCounter(c.env.DB, prefix, {
-    action: "oauth_revoke",
-    ip,
-    windowSeconds: OAUTH_TOKEN_RATE_LIMIT_WINDOW_SECONDS
-  })
 
   const params = await readOAuthParams(c)
   if (!params) {

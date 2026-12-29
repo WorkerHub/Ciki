@@ -30,6 +30,9 @@ export const UNUSED_CLIENT_MAX_AGE_MS = 30 * 86_400 * 1000 // 30 天惰性清理
 
 export const DCR_RATE_LIMIT_MAX = 10
 export const DCR_RATE_LIMIT_WINDOW_SECONDS = 3600
+export const OAUTH_AUTHORIZE_GET_RATE_LIMIT_MAX = 60
+export const OAUTH_AUTHORIZE_POST_RATE_LIMIT_MAX = 30
+export const OAUTH_AUTHORIZE_RATE_LIMIT_WINDOW_SECONDS = 60
 export const OAUTH_TOKEN_RATE_LIMIT_MAX = 60
 export const OAUTH_TOKEN_RATE_LIMIT_WINDOW_SECONDS = 60
 export const MCP_RATE_LIMIT_MAX = 120
@@ -296,6 +299,19 @@ export function escapeHtml(text: string): string {
 
 /** 从客户端 `redirect_uris` JSON 字段安全反序列化数组。 */
 export function parseStoredRedirectUris(raw: string): string[] {
+  try {
+    const parsed = JSON.parse(raw)
+    if (Array.isArray(parsed)) {
+      return parsed.filter((item): item is string => typeof item === "string")
+    }
+  } catch {
+    // ignore malformed
+  }
+  return []
+}
+
+/** 从客户端 `grant_types` JSON 字段安全反序列化数组。 */
+export function parseStoredGrantTypes(raw: string): string[] {
   try {
     const parsed = JSON.parse(raw)
     if (Array.isArray(parsed)) {

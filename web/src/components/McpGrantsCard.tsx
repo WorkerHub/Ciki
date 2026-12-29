@@ -1,4 +1,4 @@
-import { Plug } from "lucide-react"
+import { Check, Copy, Plug } from "lucide-react"
 import { useCallback, useEffect, useState } from "react"
 import { useTranslation } from "react-i18next"
 import {
@@ -24,8 +24,9 @@ import { formatDateTime } from "@/lib/format"
 
 /**
  * 设置页「MCP 授权」卡（MCP 规格 §4.4）：
- * 展示本人名下所有有效 OAuth/MCP 客户端授权（客户端名、操作身份、只读/读写、
- * 授权时间、最近使用时间），支持逐条吊销（立即失效整条授权家族）。
+ * - 展示当前站点可复制的 MCP 接入地址 `<origin>/mcp` 与客户端引导说明；
+ * - 展示本人名下所有未吊销 OAuth/MCP 客户端授权（含已停用 Agent 的授权并标「已停用」），
+ *   支持逐条吊销（立即失效整条授权家族）。
  */
 export function McpGrantsCard() {
   const { t } = useTranslation()
@@ -35,6 +36,10 @@ export function McpGrantsCard() {
   const [noticeKey, setNoticeKey] = useState("")
   const [busy, setBusy] = useState(false)
   const [revoking, setRevoking] = useState<McpGrantSummary | null>(null)
+  const [copiedEndpoint, setCopiedEndpoint] = useState(false)
+
+  const mcpEndpoint =
+    typeof window !== "undefined" ? `${window.location.origin}/mcp` : "/mcp"
 
   const load = useCallback(async () => {
     setLoadingError("")
@@ -49,6 +54,16 @@ export function McpGrantsCard() {
   useEffect(() => {
     void load()
   }, [load])
+
+  const copyEndpoint = async () => {
+    try {
+      await navigator.clipboard.writeText(mcpEndpoint)
+      setCopiedEndpoint(true)
+      window.setTimeout(() => setCopiedEndpoint(false), 2000)
+    } catch {
+      setError(t("settings.tokens.common.copyFailed"))
+    }
+  }
 
   const revoke = async (grant: McpGrantSummary) => {
     setError("")
@@ -85,6 +100,36 @@ export function McpGrantsCard() {
         </div>
       </CardHeader>
       <CardContent className="space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-border bg-muted/40 px-3 py-2">
+          <div className="min-w-0 flex-1 space-y-0.5">
+            <p className="text-[11px] font-medium text-muted-foreground">
+              {t("settings.tokens.mcp.endpointLabel")}
+            </p>
+            <code className="block truncate font-mono text-xs text-foreground">
+              {mcpEndpoint}
+            </code>
+          </div>
+          <Button
+            type="button"
+            size="xs"
+            variant="outline"
+            onClick={() => void copyEndpoint()}
+            aria-label={t("settings.tokens.mcp.copyEndpoint")}
+          >
+            {copiedEndpoint ? (
+              <>
+                <Check className="size-3.5" aria-hidden="true" />
+                {t("settings.tokens.mcp.copiedEndpoint")}
+              </>
+            ) : (
+              <>
+                <Copy className="size-3.5" aria-hidden="true" />
+                {t("settings.tokens.common.copy")}
+              </>
+            )}
+          </Button>
+        </div>
+
         {noticeKey ? (
           <p
             role="status"
@@ -119,9 +164,14 @@ export function McpGrantsCard() {
             {t("settings.tokens.common.loading")}
           </p>
         ) : grants.length === 0 ? (
-          <p className="text-xs text-muted-foreground">
-            {t("settings.tokens.mcp.empty")}
-          </p>
+          <div className="space-y-1 rounded-md border border-dashed border-border px-3 py-3 text-xs text-muted-foreground">
+            <p className="font-medium text-foreground">
+              {t("settings.tokens.mcp.empty")}
+            </p>
+            <p>
+              {t("settings.tokens.mcp.emptyGuide", { endpoint: mcpEndpoint })}
+            </p>
+          </div>
         ) : (
           <ul className="divide-y divide-border rounded-lg border border-border">
             {grants.map((grant) => (
@@ -148,6 +198,11 @@ export function McpGrantsCard() {
                             name: grant.identityUsername
                           })}
                     </Badge>
+                    {grant.identityActive === false ? (
+                      <Badge variant="destructive" className="text-[10px]">
+                        {t("settings.tokens.mcp.inactiveBadge")}
+                      </Badge>
+                    ) : null}
                   </div>
                   <p className="text-xs text-muted-foreground">
                     {t("settings.tokens.mcp.grantedAt", {
