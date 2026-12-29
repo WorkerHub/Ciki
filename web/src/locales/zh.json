@@ -872,6 +872,11 @@
         "revokeConfirm": "吊销 Token",
         "revoked": "Token 已吊销，使用它的 Agent 操作立即失效。",
         "missing": "Token 已不存在，列表已刷新。"
+      },
+      "mcp": {
+        "title": "MCP 连接",
+        "empty": "该 Agent 还没有 MCP 连接",
+        "badgeCount": "MCP · {{count}}"
       }
     }
   },

@@ -1,4 +1,12 @@
-import { Bot, Check, ChevronDown, ChevronUp, Copy, Plus } from "lucide-react"
+import {
+  Bot,
+  Check,
+  ChevronDown,
+  ChevronUp,
+  Copy,
+  Plug,
+  Plus
+} from "lucide-react"
 import { useCallback, useEffect, useRef, useState } from "react"
 import { useTranslation } from "react-i18next"
 import { AvatarCropDialog } from "@/components/AvatarCropDialog"
@@ -29,6 +37,7 @@ import {
   type ApiTokenKind,
   type ApiTokenSummary,
   describeApiError,
+  type McpGrantSummary,
   meApi,
   type TokenSpaceIds
 } from "@/lib/api"
@@ -36,6 +45,7 @@ import { formatDate, formatDateTime } from "@/lib/format"
 import { buildIntegrationPrompt } from "@/lib/token-prompt"
 import { ACCEPT_RASTER_IMAGE_ATTR, validateAvatarFile } from "@/lib/upload"
 import { useAuthStore } from "@/stores/auth"
+import { useMcpGrantsStore } from "@/stores/mcp-grants"
 import { useSpacesStore } from "@/stores/spaces"
 
 const NAME_MAX = 40
@@ -62,6 +72,11 @@ export function AgentAccountsCard() {
   const { t, i18n } = useTranslation()
   const spaces = useSpacesStore((s) => s.spaces)
   const currentUser = useAuthStore((s) => s.user)
+  const mcpGrants = useMcpGrantsStore((s) => s.grants)
+  const mcpLoadingError = useMcpGrantsStore((s) => s.loadingError)
+  const mcpBusy = useMcpGrantsStore((s) => s.busy)
+  const loadMcpGrants = useMcpGrantsStore((s) => s.load)
+  const revokeMcpGrant = useMcpGrantsStore((s) => s.revoke)
   const avatarInputRefs = useRef<Record<number, HTMLInputElement | null>>({})
 
   const [agents, setAgents] = useState<AgentAccount[] | null>(null)
@@ -119,6 +134,10 @@ export function AgentAccountsCard() {
     token: ApiTokenSummary
   } | null>(null)
 
+  // 吊销 MCP 连接（复用共享 store，与下方 MCP 授权卡保持同一套逻辑）
+  const [revokingMcpGrant, setRevokingMcpGrant] =
+    useState<McpGrantSummary | null>(null)
+
   const loadAgents = useCallback(async () => {
     setLoadingError("")
     try {
@@ -132,7 +151,8 @@ export function AgentAccountsCard() {
 
   useEffect(() => {
     void loadAgents()
-  }, [loadAgents])
+    void loadMcpGrants()
+  }, [loadAgents, loadMcpGrants])
 
   const loadTokens = useCallback(async (agentId: number) => {
     setTokensLoading((prev) => ({ ...prev, [agentId]: true }))
@@ -196,6 +216,7 @@ export function AgentAccountsCard() {
         prev ? prev.map((a) => (a.id === agent.id ? updated : a)) : prev
       )
       setNoticeKey("settings.agents.statusUpdated")
+      void loadMcpGrants()
     } catch (toggleError) {
       setError(describeApiError(toggleError))
     } finally {
@@ -223,6 +244,7 @@ export function AgentAccountsCard() {
       }
       setNoticeKey("settings.agents.deleted")
       setDeleteTargetAgent(null)
+      void loadMcpGrants()
     } catch (deleteError) {
       setError(describeApiError(deleteError))
     } finally {
@@ -358,6 +380,23 @@ export function AgentAccountsCard() {
       setError(describeApiError(revokeFailure))
     } finally {
       setBusy(false)
+    }
+  }
+
+  const handleRevokeMcpGrant = async (grant: McpGrantSummary) => {
+    if (busy || mcpBusy) return
+    setError("")
+    setNoticeKey("")
+    setRevokingMcpGrant(null)
+    try {
+      const outcome = await revokeMcpGrant(grant.id)
+      setNoticeKey(
+        outcome === "missing"
+          ? "settings.tokens.mcp.missing"
+          : "settings.tokens.mcp.revoked"
+      )
+    } catch (revokeFailure) {
+      setError(describeApiError(revokeFailure))
     }
   }
 
@@ -521,6 +560,9 @@ export function AgentAccountsCard() {
             {agents.map((agent) => {
               const isExpanded = expandedAgentId === agent.id
               const agentTokens = tokensMap[agent.id] ?? []
+              const agentMcpGrants = (mcpGrants ?? []).filter(
+                (grant) => grant.identityUserId === agent.id
+              )
               const isLoadingTokens = Boolean(tokensLoading[agent.id])
               const tokErr = tokensError[agent.id]
               const showPlaintext =
@@ -542,13 +584,24 @@ export function AgentAccountsCard() {
                         </AvatarFallback>
                       </Avatar>
                       <div className="space-y-0.5">
-                        <div className="flex items-center gap-1.5">
+                        <div className="flex flex-wrap items-center gap-1.5">
                           <span className="font-medium text-sm">
                             {agent.username}
                           </span>
                           <Badge variant="secondary" className="text-[10px]">
                             Agent
                           </Badge>
+                          {agentMcpGrants.length > 0 ? (
+                            <Badge variant="outline" className="text-[10px]">
+                              <Plug
+                                className="mr-0.5 size-2.5"
+                                aria-hidden="true"
+                              />
+                              {t("settings.agents.mcp.badgeCount", {
+                                count: agentMcpGrants.length
+                              })}
+                            </Badge>
+                          ) : null}
                         </div>
                         <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
                           <span className="text-[11px]">
@@ -1001,6 +1054,86 @@ export function AgentAccountsCard() {
                           ))}
                         </ul>
                       )}
+
+                      <div className="space-y-2 border-t border-border/80 pt-3">
+                        <h4 className="flex items-center gap-1.5 font-medium text-xs text-muted-foreground">
+                          <Plug className="size-3.5" aria-hidden="true" />
+                          {t("settings.agents.mcp.title")}
+                        </h4>
+
+                        {mcpLoadingError ? (
+                          <div className="space-y-1">
+                            <p
+                              role="alert"
+                              className="text-xs text-destructive"
+                            >
+                              {mcpLoadingError}
+                            </p>
+                            <Button
+                              type="button"
+                              size="xs"
+                              variant="outline"
+                              onClick={() => void loadMcpGrants()}
+                            >
+                              {t("common.retry")}
+                            </Button>
+                          </div>
+                        ) : mcpGrants === null ? (
+                          <p className="text-xs text-muted-foreground">
+                            {t("settings.tokens.common.loading")}
+                          </p>
+                        ) : agentMcpGrants.length === 0 ? (
+                          <p className="text-xs text-muted-foreground">
+                            {t("settings.agents.mcp.empty")}
+                          </p>
+                        ) : (
+                          <ul className="divide-y divide-border rounded-md border border-border bg-background">
+                            {agentMcpGrants.map((grant) => (
+                              <li
+                                key={grant.id}
+                                className="flex flex-wrap items-center justify-between gap-2 p-2.5"
+                              >
+                                <div className="min-w-0 space-y-0.5">
+                                  <div className="flex flex-wrap items-center gap-1.5">
+                                    <span className="truncate font-medium text-xs">
+                                      {grant.clientName}
+                                    </span>
+                                    <Badge
+                                      variant="secondary"
+                                      className="text-[10px]"
+                                    >
+                                      {grant.accessLevel === "write"
+                                        ? t("settings.tokens.mcp.levelWrite")
+                                        : t("settings.tokens.mcp.levelRead")}
+                                    </Badge>
+                                  </div>
+                                  <p className="text-[11px] text-muted-foreground">
+                                    {t("settings.tokens.mcp.grantedAt", {
+                                      time: formatDateTime(grant.createdAt)
+                                    })}
+                                    <span aria-hidden="true"> · </span>
+                                    {grant.lastUsedAt
+                                      ? t("settings.tokens.common.lastUsed", {
+                                          time: formatDateTime(grant.lastUsedAt)
+                                        })
+                                      : t("settings.tokens.common.neverUsed")}
+                                  </p>
+                                </div>
+                                <Button
+                                  type="button"
+                                  size="xs"
+                                  variant="ghost"
+                                  className="text-destructive hover:text-destructive"
+                                  disabled={busy || mcpBusy}
+                                  onClick={() => setRevokingMcpGrant(grant)}
+                                >
+                                  {t("settings.tokens.mcp.revoke")}
+                                </Button>
+                              </li>
+                            ))}
+                          </ul>
+                        )}
+                      </div>
                     </div>
                   ) : null}
                 </li>
@@ -1082,6 +1215,43 @@ export function AgentAccountsCard() {
               }}
             >
               {t("settings.agents.tokens.revokeConfirm")}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+      <AlertDialog
+        open={revokingMcpGrant !== null}
+        onOpenChange={(open) => {
+          if (!open) setRevokingMcpGrant(null)
+        }}
+      >
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>
+              {t("settings.tokens.mcp.revokeTitle")}
+            </AlertDialogTitle>
+            <AlertDialogDescription>
+              {revokingMcpGrant
+                ? t("settings.tokens.mcp.revokeDescription", {
+                    client: revokingMcpGrant.clientName,
+                    identity: revokingMcpGrant.identityUsername
+                  })
+                : ""}
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel disabled={busy || mcpBusy}>
+              {t("common.cancel")}
+            </AlertDialogCancel>
+            <AlertDialogAction
+              variant="destructive"
+              disabled={busy || mcpBusy}
+              onClick={() => {
+                if (revokingMcpGrant)
+                  void handleRevokeMcpGrant(revokingMcpGrant)
+              }}
+            >
+              {t("settings.tokens.mcp.revokeConfirm")}
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>

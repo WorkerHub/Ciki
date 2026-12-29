@@ -3,6 +3,7 @@ import userEvent from "@testing-library/user-event"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import { McpGrantsCard } from "@/components/McpGrantsCard"
 import { i18n } from "@/i18n"
+import { useMcpGrantsStore } from "@/stores/mcp-grants"
 
 vi.mock("@/lib/api", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/api")>()
@@ -21,6 +22,7 @@ const { meApi } = await import("@/lib/api")
 describe("McpGrantsCard", () => {
   beforeEach(async () => {
     await i18n.changeLanguage("zh")
+    useMcpGrantsStore.getState().reset()
     vi.mocked(meApi.mcpGrants).mockReset()
     vi.mocked(meApi.revokeMcpGrant).mockReset()
   })

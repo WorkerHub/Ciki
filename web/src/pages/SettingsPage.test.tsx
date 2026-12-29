@@ -7,6 +7,7 @@ import { ApiError } from "@/lib/api"
 import { LANGUAGE_STORAGE_KEY } from "@/lib/language"
 import { SettingsPage } from "@/pages/SettingsPage"
 import { useAuthStore } from "@/stores/auth"
+import { useMcpGrantsStore } from "@/stores/mcp-grants"
 import { useSiteStore } from "@/stores/site"
 import { useThemeStore } from "@/stores/theme"
 import type { ThemeStyle } from "@/lib/theme"
@@ -69,6 +70,7 @@ const { authApi, meApi } = await import("@/lib/api")
 
 // 设置页里的令牌卡与 Agent 卡挂载时各拉一次列表：给默认值，别让旧用例打到真 fetch。
 beforeEach(() => {
+  useMcpGrantsStore.getState().reset()
   vi.mocked(meApi.tokens).mockResolvedValue({ tokens: [] })
   vi.mocked(meApi.importTokens).mockResolvedValue({ tokens: [] })
   vi.mocked(meApi.mcpGrants).mockResolvedValue({ grants: [] })
