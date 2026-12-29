@@ -33,6 +33,7 @@ import {
 } from "../db/queries/pages"
 import { findUsersByIds, type UserAuthorSummary } from "../db/queries/users"
 import { findDefaultSpace, listSpacesForUser } from "../db/queries/spaces"
+import { findAuditClientsByRevisionIds } from "../db/queries/oauth"
 import {
   deleteRevision,
   getRevision,
@@ -1100,11 +1101,18 @@ pageRoutes.get("/:id/revisions", async (c) => {
   if (!role) return pageNotFound(c)
 
   const rows = await listRevisions(db, prefix, page.id)
+  const viaByRevId = await findAuditClientsByRevisionIds(
+    db,
+    prefix,
+    rows.map((r) => r.id)
+  )
   return c.json(
     rows.map((row) => ({
       versionNo: row.version_no,
       title: row.title,
       editorId: row.editor_id,
+      editorName: row.editor_username ?? null,
+      viaClientName: viaByRevId.get(row.id) ?? null,
       createdAt: row.created_at
     }))
   )

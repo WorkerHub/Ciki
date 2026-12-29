@@ -50,6 +50,8 @@ vi.mock("@/lib/api", async (importOriginal) => {
       changePassword: vi.fn(),
       tokens: vi.fn(),
       importTokens: vi.fn(),
+      mcpGrants: vi.fn(),
+      revokeMcpGrant: vi.fn(),
       agents: {
         list: vi.fn(),
         create: vi.fn(),
@@ -69,6 +71,7 @@ const { authApi, meApi } = await import("@/lib/api")
 beforeEach(() => {
   vi.mocked(meApi.tokens).mockResolvedValue({ tokens: [] })
   vi.mocked(meApi.importTokens).mockResolvedValue({ tokens: [] })
+  vi.mocked(meApi.mcpGrants).mockResolvedValue({ grants: [] })
   vi.mocked(meApi.agents.list).mockResolvedValue([])
   vi.mocked(meApi.updateThemeStyle).mockReset()
 })

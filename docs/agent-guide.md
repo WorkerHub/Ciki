@@ -481,3 +481,39 @@ window.addEventListener("message", (event) => {
 ```
 
 若存在部分失败，`status` 标记为 `"partial_failure"` 或 `"failed"`，并在 `errors` 中附带失败项详情（`item`, `stage`, `error`）。
+
+---
+
+## 十二、MCP 接入（Streamable HTTP + OAuth 2.1）
+
+除上述基于 API 令牌的 `/api/read/*` 与 `/api/write/*` REST 接口外，Ciki 内置符合 MCP（Streamable HTTP）与 OAuth 2.1 + DCR（RFC 7591）标准的接入点，供 Gemini Agent 等支持 OAuth 2.1 的 MCP 客户端直接连接。
+
+### 12.1 端点与发现
+
+| 端点                                      | 方法       | 说明                                                                                                            |
+| ----------------------------------------- | ---------- | --------------------------------------------------------------------------------------------------------------- |
+| `/.well-known/oauth-protected-resource`   | GET        | RFC 9728 资源元数据，声明 `resource: "<origin>/mcp"`                                                            |
+| `/.well-known/oauth-authorization-server` | GET        | RFC 8414 授权服务器元数据                                                                                       |
+| `/oauth/register`                         | POST       | RFC 7591 动态客户端注册（DCR，同 IP 每小时限 10 次）                                                            |
+| `/oauth/authorize`                        | GET / POST | OAuth 2.1 授权页（强制 PKCE `S256`；owner 选择本人或名下启用中的 Agent 身份与 `ciki:read` / `ciki:write` 权限） |
+| `/oauth/token`                            | POST       | `authorization_code` 换令牌（access 1 小时 / refresh 30 天）、`refresh_token` 轮换（重放旧 refresh 吊销全族）   |
+| `/oauth/revoke`                           | POST       | RFC 7009 令牌吊销（吊销 refresh 连带家族 access）                                                               |
+| `/mcp`                                    | POST       | MCP Streamable HTTP（JSON-RPC 2.0，无状态）；未授权回 401 与 `WWW-Authenticate`；`GET /mcp` 回 405              |
+
+### 12.2 与 API Token 通道的区别
+
+- **凭证严格隔离**：MCP 颁发的 OAuth access token 不能访问 `/api/read/*`、`/api/write/*` 或 `/api/import/*`；现有 API 令牌也不能访问 `/mcp`。
+- **空间范围模型**：MCP 授权不逐空间勾选，空间范围直接跟随授权时所选操作身份（默认名下首个启用中的 Agent 账户）的空间成员角色；Agent 未加入的空间对 MCP 完全不可见。
+- **内容格式**：API Token 通道（`/api/write/*`）继续严格只收 TipTap JSON（严禁 Markdown 中转）；**MCP 通道**支持混合格式——读默认返回 Markdown（可切 `format="json"`），写支持 Markdown 或 `content_json` 二选一。
+
+### 12.3 工具清单（共 11 个）
+
+- **只读工具（`ciki:read`）**：`list_spaces`、`get_tree`、`search_pages`、`get_page`、`list_comments`。只读授权下 `tools/list` **不列出**写工具，直调写工具亦被拒绝。
+- **写工具（`ciki:write`，蕴含读）**：`create_page`、`update_page`、`append_content`、`move_page`、`delete_page`、`create_comment`。
+- `update_page`、`append_content`、`move_page`、`delete_page` 支持可选并发前置条件 `expected_version_no`（首选）或 `expected_updated_at`（省略则最后写入胜出）。
+
+### 12.4 Markdown 子集与富节点退路
+
+- **v1 支持的 Markdown 写入子集**：ATX 标题、段落、粗体、斜体、删除线、行内代码、链接、图片（含 `/api/files/...` 相对路径）、无序/有序/任务列表（可嵌套）、引用块、带语言代码块、无合并单元格的 GFM 表格、分割线；子集外语法（内嵌 HTML、脚注、公式等）降级为纯文本段落，不静默丢内容。
+- **富节点保护**：`get_page` 返回 `markdown_writable` 与 `rich_node_types`。页面含 `excalidraw`、`htmlEmbed`、合并单元格/底色表格、带折叠状态代码块、文字颜色/字号/高亮/下划线或自定义宽图片等富节点时，`markdown_writable=false`，`update_page(markdown=...)` 会被拒绝；请改用 `append_content` 追加文末、只传 `title` 改名、或通过 `get_page(format="json")` + `update_page(content_json=...)` 精确更新。
+- **审计与回收站**：MCP 写入的版本历史与评论均标注「操作身份 via 客户端名」；`delete_page` 仅软删除进回收站，可随时恢复。

@@ -32,6 +32,7 @@ import {
   updateCommentBody,
   type CommentListRow
 } from "../db/queries/comments"
+import { findAuditClientsByCommentIds } from "../db/queries/oauth"
 import { getPageRow, type PageRow } from "../db/queries/pages"
 import {
   normalizeCommentBody,
@@ -56,6 +57,7 @@ interface CommentDto {
   authorAvatarUrl: string | null
   isAgent: boolean
   ownerName: string | null
+  viaClientName: string | null
   bodyMd: string
   html: string
   createdAt: string
@@ -135,7 +137,11 @@ async function commentTarget(
 }
 
 /** 库行 → DTO；已软删的评论不给正文（占位只显示「该评论已删除」），也不给操作。 */
-function toDto(row: CommentListRow, viewer: Viewer): CommentDto {
+function toDto(
+  row: CommentListRow,
+  viewer: Viewer,
+  viaClientName: string | null = null
+): CommentDto {
   const deleted = row.deleted_at !== null
   const isAgent = row.author_kind === "agent"
   return {
@@ -148,6 +154,7 @@ function toDto(row: CommentListRow, viewer: Viewer): CommentDto {
       : null,
     isAgent,
     ownerName: isAgent ? (row.author_owner_name ?? null) : null,
+    viaClientName,
     bodyMd: deleted ? "" : row.body_md,
     html: deleted ? "" : renderCommentHtml(row.body_md),
     createdAt: row.created_at,
@@ -169,7 +176,8 @@ function toDto(row: CommentListRow, viewer: Viewer): CommentDto {
  */
 function buildThreads(
   rows: CommentListRow[],
-  viewer: Viewer
+  viewer: Viewer,
+  viaByCommentId: Map<number, string>
 ): { total: number; threads: ThreadDto[] } {
   const tops: CommentListRow[] = []
   const repliesByParent = new Map<number, CommentListRow[]>()
@@ -193,8 +201,10 @@ function buildThreads(
     if (top.deleted_at === null) total += 1
     total += replies.length
     threads.push({
-      ...toDto(top, viewer),
-      replies: replies.map((row) => toDto(row, viewer))
+      ...toDto(top, viewer, viaByCommentId.get(top.id) ?? null),
+      replies: replies.map((row) =>
+        toDto(row, viewer, viaByCommentId.get(row.id) ?? null)
+      )
     })
   }
   return { total, threads }
@@ -210,8 +220,13 @@ commentRoutes.get("/:id/comments", async (c) => {
 
   const prefix = getTablePrefix(c.env)
   const rows = await listPageComments(c.env.DB, prefix, target.page.id)
+  const viaByCommentId = await findAuditClientsByCommentIds(
+    c.env.DB,
+    prefix,
+    rows.map((r) => r.id)
+  )
   const viewer: Viewer = { userId: c.get("userId"), role: target.role }
-  return c.json(buildThreads(rows, viewer))
+  return c.json(buildThreads(rows, viewer, viaByCommentId))
 })
 
 // ── 预览 ────────────────────────────────────────────────────────────────────

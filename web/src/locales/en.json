@@ -760,6 +760,22 @@
         "missing": "The credential no longer exists; the list has been refreshed.",
         "copyLabel": "Copy credential"
       },
+      "mcp": {
+        "title": "MCP Authorizations",
+        "description": "OAuth 2.1 clients authorized to access this Ciki MCP endpoint (/mcp). Revoking takes effect immediately.",
+        "empty": "No authorized MCP clients yet",
+        "levelRead": "Read-only",
+        "levelWrite": "Read & Write",
+        "identityAgent": "Agent: {{name}}",
+        "identitySelf": "Self: {{name}}",
+        "grantedAt": "Authorized {{time}}",
+        "revoke": "Revoke",
+        "revokeTitle": "Revoke this MCP authorization?",
+        "revokeDescription": "Access and refresh tokens held by \"{{client}}\" acting as \"{{identity}}\" will stop working immediately.",
+        "revokeConfirm": "Revoke authorization",
+        "revoked": "MCP authorization revoked. Client tokens stop working immediately.",
+        "missing": "This authorization no longer exists; the list has been refreshed."
+      },
       "scope": {
         "label": "Space scope",
         "all": "All spaces",

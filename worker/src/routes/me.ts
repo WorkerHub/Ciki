@@ -23,6 +23,11 @@ import { deleteUserPasskeys } from "../db/queries/passkeys"
 import { deleteTotp } from "../db/queries/totp"
 import { deleteUserEmailCodes } from "../db/queries/email-codes"
 import {
+  deleteUserOAuthRecords,
+  listOwnerOAuthGrants,
+  revokeOAuthTokenFamily
+} from "../db/queries/oauth"
+import {
   countSpaceAdmins,
   deleteSpaceMember,
   deleteSpaceMembershipsForUser,
@@ -800,6 +805,7 @@ meRoutes.delete("/agents/:id", async (c) => {
   await deleteUserPasskeys(c.env.DB, prefix, agent.id)
   await deleteTotp(c.env.DB, prefix, agent.id)
   await deleteUserEmailCodes(c.env.DB, prefix, agent.id)
+  await deleteUserOAuthRecords(c.env.DB, prefix, agent.id)
   await deleteSpaceMembershipsForUser(c.env.DB, prefix, agent.id)
   await deleteUser(c.env.DB, prefix, agent.id)
 
@@ -1160,5 +1166,53 @@ meRoutes.delete("/agents/:id/spaces/:spaceId", async (c) => {
   }
 
   await deleteSpaceMember(c.env.DB, prefix, spaceId, agent.id)
+  return c.json({ success: true })
+})
+
+// ── MCP 授权管理（规格 §4.4）──────────────────────────────────────────────────
+
+meRoutes.get("/mcp-grants", async (c) => {
+  const prefix = getTablePrefix(c.env)
+  const nowSec = Math.floor(Date.now() / 1000)
+  const grants = await listOwnerOAuthGrants(
+    c.env.DB,
+    prefix,
+    c.get("userId"),
+    nowSec
+  )
+  return c.json({
+    grants: grants.map((g) => ({
+      id: g.familyId,
+      clientId: g.clientId,
+      clientName: g.clientName,
+      identityUserId: g.identityUserId,
+      identityUsername: g.identityUsername,
+      identityKind: g.identityKind,
+      accessLevel: g.scope.split(/\s+/).includes("ciki:write")
+        ? "write"
+        : "read",
+      scope: g.scope,
+      createdAt: g.createdAt,
+      lastUsedAt: g.lastUsedAt
+    }))
+  })
+})
+
+meRoutes.delete("/mcp-grants/:id", async (c) => {
+  const familyId = c.req.param("id").trim()
+  if (!familyId) {
+    return c.json({ error: "Grant not found", code: "GRANT_NOT_FOUND" }, 404)
+  }
+  const prefix = getTablePrefix(c.env)
+  const revoked = await revokeOAuthTokenFamily(
+    c.env.DB,
+    prefix,
+    familyId,
+    new Date().toISOString(),
+    c.get("userId")
+  )
+  if (revoked === 0) {
+    return c.json({ error: "Grant not found", code: "GRANT_NOT_FOUND" }, 404)
+  }
   return c.json({ success: true })
 })

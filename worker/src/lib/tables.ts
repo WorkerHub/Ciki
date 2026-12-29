@@ -105,3 +105,19 @@ export const notificationsTable = (prefix: string) =>
  */
 export const contentRefScanTable = (prefix: string) =>
   tableName(prefix, "content_ref_scan")
+
+/** OAuth 2.1 动态注册客户端表（MCP 规格 §4.5）。 */
+export const oauthClientsTable = (prefix: string) =>
+  tableName(prefix, "oauth_clients")
+
+/** OAuth 2.1 一次性授权码表（MCP 规格 §4.5）。 */
+export const oauthAuthCodesTable = (prefix: string) =>
+  tableName(prefix, "oauth_authorization_codes")
+
+/** OAuth 2.1 MCP access / refresh 令牌表（与 api_tokens 物理隔离，MCP 规格 §4.5）。 */
+export const oauthTokensTable = (prefix: string) =>
+  tableName(prefix, "oauth_tokens")
+
+/** MCP 写操作审计表：承载版本历史 / 评论区 `via 客户端名` 展示与安全审计（MCP 规格 §5 / §9）。 */
+export const oauthMcpAuditTable = (prefix: string) =>
+  tableName(prefix, "oauth_mcp_audit")

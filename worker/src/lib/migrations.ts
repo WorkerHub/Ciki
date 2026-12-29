@@ -37,14 +37,19 @@ import {
   tableExists
 } from "./schema-shape"
 import {
+  contentRefScanTable,
+  indexName,
   migrationsTable,
   notificationsTable,
+  oauthAuthCodesTable,
+  oauthClientsTable,
+  oauthMcpAuditTable,
+  oauthTokensTable,
   passkeysTable,
   settingsTable,
   tableName,
   user2faTable,
-  usersTable,
-  contentRefScanTable
+  usersTable
 } from "./tables"
 
 /** 迁移执行时能拿到的东西：库、生效前缀、迁移可用的绑定、以及账本快照。 */
@@ -528,6 +533,99 @@ const SCHEMA_V15: Migration = {
   isApplied: schemaV15Applied
 }
 
+export const OAUTH_MCP_MIGRATION_NAME = "schema_v16"
+
+/**
+ * `schema_v16` —— MCP + OAuth 2.1 四张新表（规格 §4.5 / §5 / §9），不改动既有表结构：
+ * - `oauth_clients`：DCR 客户端注册表；
+ * - `oauth_authorization_codes`：一次性 PKCE S256 授权码表；
+ * - `oauth_tokens`：MCP 专用 access/refresh 令牌表（与 api_tokens 物理隔离）；
+ * - `oauth_mcp_audit`：MCP 写操作审计与版本/评论 `via 客户端名` 关联表。
+ */
+function schemaV16(prefix: string): string {
+  const clients = oauthClientsTable(prefix)
+  const codes = oauthAuthCodesTable(prefix)
+  const tokens = oauthTokensTable(prefix)
+  const audit = oauthMcpAuditTable(prefix)
+  return [
+    `CREATE TABLE IF NOT EXISTS ${clients} (
+  client_id                  TEXT PRIMARY KEY,
+  client_secret_hash         TEXT,
+  client_name                TEXT NOT NULL,
+  redirect_uris              TEXT NOT NULL,
+  grant_types                TEXT NOT NULL DEFAULT '["authorization_code","refresh_token"]',
+  response_types             TEXT NOT NULL DEFAULT '["code"]',
+  token_endpoint_auth_method TEXT NOT NULL DEFAULT 'none',
+  scope                      TEXT NOT NULL DEFAULT 'ciki:read ciki:write',
+  created_at                 TEXT NOT NULL
+)`,
+    `CREATE TABLE IF NOT EXISTS ${codes} (
+  code_hash        TEXT PRIMARY KEY,
+  client_id        TEXT NOT NULL,
+  owner_user_id    INTEGER NOT NULL,
+  identity_user_id INTEGER NOT NULL,
+  scope            TEXT NOT NULL,
+  redirect_uri     TEXT NOT NULL,
+  code_challenge   TEXT NOT NULL,
+  resource         TEXT,
+  expires_at       INTEGER NOT NULL,
+  used_at          INTEGER,
+  created_at       TEXT NOT NULL
+)`,
+    `CREATE TABLE IF NOT EXISTS ${tokens} (
+  id               INTEGER PRIMARY KEY AUTOINCREMENT,
+  token_hash       TEXT NOT NULL UNIQUE,
+  kind             TEXT NOT NULL CHECK (kind IN ('access', 'refresh')),
+  family_id        TEXT NOT NULL,
+  client_id        TEXT NOT NULL,
+  owner_user_id    INTEGER NOT NULL,
+  identity_user_id INTEGER NOT NULL,
+  scope            TEXT NOT NULL,
+  expires_at       INTEGER NOT NULL,
+  revoked_at       TEXT,
+  last_used_at     TEXT,
+  created_at       TEXT NOT NULL
+)`,
+    `CREATE TABLE IF NOT EXISTS ${audit} (
+  id               INTEGER PRIMARY KEY AUTOINCREMENT,
+  owner_user_id    INTEGER NOT NULL,
+  identity_user_id INTEGER NOT NULL,
+  client_id        TEXT NOT NULL,
+  client_name      TEXT NOT NULL,
+  tool_name        TEXT NOT NULL,
+  page_id          INTEGER,
+  revision_id      INTEGER,
+  comment_id       INTEGER,
+  created_at       TEXT NOT NULL
+)`,
+    `CREATE INDEX IF NOT EXISTS ${indexName(prefix, "oauth_codes_client")} ON ${codes} (client_id)`,
+    `CREATE INDEX IF NOT EXISTS ${indexName(prefix, "oauth_tokens_family")} ON ${tokens} (family_id)`,
+    `CREATE INDEX IF NOT EXISTS ${indexName(prefix, "oauth_tokens_owner")} ON ${tokens} (owner_user_id, revoked_at)`,
+    `CREATE INDEX IF NOT EXISTS ${indexName(prefix, "oauth_tokens_identity")} ON ${tokens} (identity_user_id)`,
+    `CREATE INDEX IF NOT EXISTS ${indexName(prefix, "oauth_mcp_audit_revision")} ON ${audit} (revision_id)`,
+    `CREATE INDEX IF NOT EXISTS ${indexName(prefix, "oauth_mcp_audit_comment")} ON ${audit} (comment_id)`,
+    `CREATE INDEX IF NOT EXISTS ${indexName(prefix, "oauth_mcp_audit_page")} ON ${audit} (page_id, created_at)`
+  ].join(";\n")
+}
+
+async function schemaV16Applied(ctx: MigrationContext): Promise<boolean> {
+  const { db, prefix, applied } = ctx
+  if (applied.has(OAUTH_MCP_MIGRATION_NAME)) return true
+  const checks = await Promise.all([
+    tableExists(db, oauthClientsTable(prefix)),
+    tableExists(db, oauthAuthCodesTable(prefix)),
+    tableExists(db, oauthTokensTable(prefix)),
+    tableExists(db, oauthMcpAuditTable(prefix))
+  ])
+  return checks.every(Boolean)
+}
+
+const SCHEMA_V16: Migration = {
+  name: OAUTH_MCP_MIGRATION_NAME,
+  sql: "",
+  isApplied: schemaV16Applied
+}
+
 export function getMigrations(
   prefix: string,
   language: Language = DEFAULT_LANGUAGE
@@ -558,6 +656,7 @@ export function getMigrations(
     { ...SCHEMA_V12, sql: schemaV12(prefix) },
     { ...SCHEMA_V13, sql: schemaV13(prefix) },
     { ...SCHEMA_V14 },
-    { ...SCHEMA_V15, sql: schemaV15(prefix) }
+    { ...SCHEMA_V15, sql: schemaV15(prefix) },
+    { ...SCHEMA_V16, sql: schemaV16(prefix) }
   ]
 }

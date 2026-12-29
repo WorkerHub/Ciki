@@ -500,6 +500,23 @@ export interface ImportTokenCreated {
   token: string
 }
 
+export interface McpGrantSummary {
+  id: string
+  clientId: string
+  clientName: string
+  identityUserId: number
+  identityUsername: string
+  identityKind: "human" | "agent"
+  accessLevel: "read" | "write"
+  scope: string
+  createdAt: string
+  lastUsedAt: string | null
+}
+
+export interface McpGrantList {
+  grants: McpGrantSummary[]
+}
+
 export interface PageNode {
   id: number
   parentId: number | null
@@ -646,6 +663,8 @@ export interface RevisionSummary {
   versionNo: number
   title: string
   editorId: number
+  editorName?: string | null
+  viaClientName?: string | null
   createdAt: string
 }
 
@@ -690,6 +709,7 @@ export interface CommentDto {
   html: string
   isAgent?: boolean
   ownerName?: string | null
+  viaClientName?: string | null
   createdAt: string
   editedAt: string | null
   deletedAt: string | null
@@ -1223,6 +1243,10 @@ export const meApi = {
     api.post<ImportTokenCreated>("/me/import-tokens", name ? { name } : {}),
   revokeImportToken: (id: number) =>
     api.del<{ success: true }>(`/me/import-tokens/${id}`),
+  /** MCP OAuth 授权列表与吊销（规格 §4.4）。 */
+  mcpGrants: () => api.get<McpGrantList>("/me/mcp-grants"),
+  revokeMcpGrant: (id: string) =>
+    api.del<{ success: true }>(`/me/mcp-grants/${encodeURIComponent(id)}`),
   agents: {
     list: () => api.get<AgentAccount[]>("/me/agents"),
     create: (input: CreateAgentInput) =>

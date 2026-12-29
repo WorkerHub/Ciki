@@ -13,6 +13,7 @@ import { useTranslation } from "react-i18next"
 import { AgentAccountsCard } from "@/components/AgentAccountsCard"
 import { ApiTokensCard } from "@/components/ApiTokensCard"
 import { ImportTokensCard } from "@/components/ImportTokensCard"
+import { McpGrantsCard } from "@/components/McpGrantsCard"
 import { LanguageSegmented } from "@/components/LanguageToggle"
 import { ThemeStyleSegmented } from "@/components/ThemeToggle"
 import { Badge } from "@/components/ui/badge"
@@ -1089,6 +1090,8 @@ export function SettingsPage() {
       <ApiTokensCard />
 
       <ImportTokensCard />
+
+      <McpGrantsCard />
 
       <AgentAccountsCard />
 

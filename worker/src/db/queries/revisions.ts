@@ -9,7 +9,7 @@
  * 由 SQL 取 `MAX(version_no)+1`）。列表、修剪、删版本、「最新一条不许删」都用它，
  * 改一处必须一起改。
  */
-import { revisionsTable } from "../../lib/tables"
+import { revisionsTable, usersTable } from "../../lib/tables"
 
 export interface RevisionRow {
   id: number
@@ -25,7 +25,9 @@ export interface RevisionRow {
 export type RevisionSummaryRow = Pick<
   RevisionRow,
   "id" | "version_no" | "title" | "editor_id" | "created_at"
->
+> & {
+  editor_username?: string | null
+}
 
 /**
  * 追加一条版本（新建页面的首条版本也走这里：此前没有版本行，算出来就是 1）。
@@ -73,10 +75,12 @@ export async function listRevisions(
 ): Promise<RevisionSummaryRow[]> {
   const rows = await db
     .prepare(
-      `SELECT id, version_no, title, editor_id, created_at
-         FROM ${revisionsTable(prefix)}
-        WHERE page_id = ?
-        ORDER BY version_no DESC`
+      `SELECT r.id, r.version_no, r.title, r.editor_id, r.created_at,
+              u.username AS editor_username
+         FROM ${revisionsTable(prefix)} r
+         LEFT JOIN ${usersTable(prefix)} u ON u.id = r.editor_id
+        WHERE r.page_id = ?
+        ORDER BY r.version_no DESC`
     )
     .bind(pageId)
     .all<RevisionSummaryRow>()

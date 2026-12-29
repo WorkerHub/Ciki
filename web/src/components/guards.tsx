@@ -117,7 +117,30 @@ export function RequireAdmin({ children }: { children: ReactNode }) {
 export function GuestOnly({ children }: { children: ReactNode }) {
   const user = useAuthStore((state) => state.user)
   const status = useAuthStore((state) => state.status)
-  if (status === "loading") return <FullPageLoader />
-  if (user) return <Navigate to="/" replace />
+  const location = useLocation()
+  const rawNext = new URLSearchParams(location.search).get("next") ?? ""
+  const isOAuthReturn =
+    Boolean(user) &&
+    rawNext.startsWith("/oauth/") &&
+    !rawNext.startsWith("//") &&
+    !/[\r\n]/.test(rawNext)
+
+  useEffect(() => {
+    if (isOAuthReturn) {
+      window.location.assign(rawNext)
+    }
+  }, [isOAuthReturn, rawNext])
+
+  if (status === "loading" || isOAuthReturn) return <FullPageLoader />
+  if (user) {
+    if (
+      rawNext.startsWith("/") &&
+      !rawNext.startsWith("//") &&
+      !/[\r\n]/.test(rawNext)
+    ) {
+      return <Navigate to={rawNext} replace />
+    }
+    return <Navigate to="/" replace />
+  }
   return <>{children}</>
 }
