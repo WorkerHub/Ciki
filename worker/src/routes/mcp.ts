@@ -10,7 +10,7 @@
 import type { Context } from "hono"
 import { Hono } from "hono"
 import { sha256Hex } from "../core/auth"
-import { consumeCounter, readCounterWindow } from "../core/counters"
+import { consumeCounter } from "../core/counters"
 import { callMcpTool, listMcpTools } from "../core/mcp-tools"
 import {
   MCP_RATE_LIMIT_MAX,
@@ -230,14 +230,19 @@ mcpRoutes.post("/", async (c) => {
       )
     }
 
-    // 单 token 家族限流（规格 §6：每分钟 ≤ 120 次，超限返回 tool error）
-    const rate = await readCounterWindow(
-      c.env.DB,
-      prefix,
-      { action: "mcp_call", account: auth.familyId },
-      MCP_RATE_LIMIT_WINDOW_SECONDS
-    )
-    if (rate.count >= MCP_RATE_LIMIT_MAX) {
+    // 单 token 家族原子限流（规格 §6：每分钟 ≤ 120 次，超限返回 tool error）
+    const counter = await consumeCounter(c.env.DB, prefix, {
+      action: "mcp_call",
+      account: auth.familyId,
+      windowSeconds: MCP_RATE_LIMIT_WINDOW_SECONDS
+    })
+    if (counter.count > MCP_RATE_LIMIT_MAX) {
+      const retryAfter = Math.max(
+        1,
+        counter.windowStart +
+          MCP_RATE_LIMIT_WINDOW_SECONDS -
+          Math.floor(Date.now() / 1000)
+      )
       return c.json(
         jsonRpcResult(id, {
           isError: true,
@@ -246,19 +251,14 @@ mcpRoutes.post("/", async (c) => {
               type: "text",
               text: JSON.stringify({
                 error: "RATE_LIMITED",
-                message: `Rate limit exceeded (${MCP_RATE_LIMIT_MAX} calls/minute). Retry after ${rate.retryAfter} seconds.`,
-                retry_after: rate.retryAfter
+                message: `Rate limit exceeded (${MCP_RATE_LIMIT_MAX} calls/minute). Retry after ${retryAfter} seconds.`,
+                retry_after: retryAfter
               })
             }
           ]
         })
       )
     }
-    await consumeCounter(c.env.DB, prefix, {
-      action: "mcp_call",
-      account: auth.familyId,
-      windowSeconds: MCP_RATE_LIMIT_WINDOW_SECONDS
-    })
 
     const origin = new URL(c.req.url).origin
     const outcome = await callMcpTool(

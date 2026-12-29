@@ -89,6 +89,14 @@ function inspectNode(node: unknown, found: Set<string>, depth: number): void {
     ) {
       found.add("tableCellBackground")
     }
+    if (
+      Array.isArray(attrs.colwidth) &&
+      attrs.colwidth.some(
+        (w) => typeof w === "number" && Number.isFinite(w) && w > 0
+      )
+    ) {
+      found.add("tableColwidth")
+    }
   } else if (type === "image") {
     const hasSrc = typeof attrs.src === "string" && attrs.src.trim() !== ""
     const hasOriginalSrc =

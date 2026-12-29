@@ -507,6 +507,7 @@ export interface McpGrantSummary {
   identityUserId: number
   identityUsername: string
   identityKind: "human" | "agent"
+  identityActive?: boolean
   accessLevel: "read" | "write"
   scope: string
   createdAt: string

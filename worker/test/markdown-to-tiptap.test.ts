@@ -151,7 +151,12 @@ describe("inspectRichNodes 与 appendMarkdownToTiptapDoc", () => {
               content: [
                 {
                   type: "tableHeader",
-                  attrs: { colspan: 2, rowspan: 1, backgroundColor: "#eef2ff" },
+                  attrs: {
+                    colspan: 2,
+                    rowspan: 1,
+                    colwidth: [240],
+                    backgroundColor: "#eef2ff"
+                  },
                   content: [
                     {
                       type: "paragraph",
@@ -196,6 +201,7 @@ describe("inspectRichNodes 与 appendMarkdownToTiptapDoc", () => {
         "codeBlock(collapsed)",
         "table",
         "tableCellBackground",
+        "tableColwidth",
         "highlight",
         "underline",
         "textColor",

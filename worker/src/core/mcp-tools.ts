@@ -15,7 +15,8 @@ import { createCommentNotifications } from "./comment-notifications"
 import { readContent } from "./content-store"
 import { scopeIncludesWrite } from "./oauth"
 import { applyPageMove } from "./page-move"
-import { createPage, renamePage, savePageContent } from "./page-write"
+import { createPage, savePageContent } from "./page-write"
+import { readRetentionLimit } from "./revision-retention"
 import { canEditPages, resolveSpaceRole } from "./space-access"
 import { insertComment } from "../db/queries/comments"
 import {
@@ -26,15 +27,20 @@ import {
 import {
   getPageRow,
   softDeleteSubtree,
+  updatePageTitle,
   type PageRow
 } from "../db/queries/pages"
+import {
+  insertRevision,
+  trimPageRevisionStatement
+} from "../db/queries/revisions"
 import {
   findDefaultSpace,
   listAllSpaces,
   listSpacesForUser
 } from "../db/queries/spaces"
 import { normalizeCommentBody } from "../lib/comment-input"
-import { makeSnippet, toMatchQuery } from "../lib/fts"
+import { indexPageStatements, makeSnippet, toMatchQuery } from "../lib/fts"
 import {
   appendMarkdownToTiptapDoc,
   MarkdownConvertError,
@@ -978,29 +984,73 @@ async function handleUpdatePage(
 
   const now = new Date().toISOString()
 
-  // 纯改标题：不碰正文，富节点页面亦可用（规格 §8.2）
+  // 纯改标题：不碰正文，富节点页面亦可用；同时按规格 §8.2 写入一条修订并递增 version_no，
+  // 保证可回滚、审计可显 `via 客户端名`，且旧 expected_version_no 会在并发写入时被拒。
   if (!hasMarkdown && !hasJson) {
     const plainTitle = normalizePageTitle(args.title as string)
     if (!plainTitle) {
       return toolError("INVALID_ARGUMENT", "Title must be 1-255 characters.")
     }
-    const updated = await renamePage(ctx.env, ctx.prefix, existing, {
+    if (plainTitle === existing.title) {
+      return toolOk(
+        formatPageObject(ctx.origin, existing, precondition.currentVersionNo)
+      )
+    }
+
+    const db = ctx.env.DB
+    const statements: D1PreparedStatement[] = [
+      updatePageTitle(db, ctx.prefix, {
+        id: existing.id,
+        title: plainTitle,
+        updated_by: ctx.auth.identityUserId,
+        updated_at: now
+      }),
+      insertRevision(db, ctx.prefix, {
+        page_id: existing.id,
+        title: plainTitle,
+        content_hash: existing.content_hash,
+        editor_id: ctx.auth.identityUserId,
+        created_at: now
+      }),
+      ...indexPageStatements(db, ctx.prefix, {
+        id: existing.id,
+        title: plainTitle,
+        contentText: existing.content_text
+      })
+    ]
+    const limit = await readRetentionLimit(db, ctx.prefix)
+    if (limit !== null) {
+      statements.push(
+        trimPageRevisionStatement(db, ctx.prefix, existing.id, limit)
+      )
+    }
+    const results = await db.batch(statements)
+    if (results[0]?.meta?.changes === 0) {
+      await db
+        .prepare(`DELETE FROM ${pagesFtsTable(ctx.prefix)} WHERE page_id = ?`)
+        .bind(existing.id)
+        .run()
+      return NOT_FOUND_ERROR()
+    }
+
+    const updated: PageRow = {
+      ...existing,
       title: plainTitle,
-      userId: ctx.auth.identityUserId,
-      now
-    })
-    await insertMcpAuditRecord(ctx.env.DB, ctx.prefix, {
+      updated_by: ctx.auth.identityUserId,
+      updated_at: now
+    }
+    const rev = await latestRevisionMeta(db, ctx.prefix, updated.id)
+    await insertMcpAuditRecord(db, ctx.prefix, {
       ownerUserId: ctx.auth.ownerUserId,
       identityUserId: ctx.auth.identityUserId,
       clientId: ctx.auth.clientId,
       clientName: ctx.auth.clientName,
       toolName: "update_page",
       pageId: updated.id,
+      revisionId: rev.id,
       createdAt: now
     })
-    return toolOk(
-      formatPageObject(ctx.origin, updated, precondition.currentVersionNo)
-    )
+    return toolOk(formatPageObject(ctx.origin, updated, rev.versionNo))
   }
 
   let nextContentJson: unknown
