@@ -16,7 +16,7 @@ import {
   isValidTablePrefix
 } from "../src/lib/table-prefix"
 
-/** CI 注入 wrangler [vars] 的值，最终由运行时解析成生效前缀。 */
+/** CI 通过 `cloudflare.config.ts` 注入的值，最终由运行时解析成生效前缀。 */
 function effectiveFromCi(raw: string | undefined): string {
   return getTablePrefix({ TABLE_PREFIX: resolveForCi(raw) })
 }

@@ -1,7 +1,7 @@
 /**
- * Worker 的运行期绑定与密钥。密钥只来自 wrangler secrets：
- * 线上由 CI 经 `wrangler deploy --secrets-file` 上传，本地来自 worker/.dev.vars
- * （见 worker/.dev.vars.example，已被 gitignore）。
+ * Worker 的运行期绑定与密钥。密钥在 `worker/cloudflare.config.ts` 通过 `bindings.secret()` 声明：
+ * 线上由 CI 经 `cf deploy --secrets-file` 上传，本地来自 `worker/.dev.vars`
+ * （见 `worker/.dev.vars.example`，已被 gitignore）。
  */
 import type { TokenScope } from "./core/token-scope"
 
@@ -30,7 +30,7 @@ export interface Env {
   /**
    * 表前缀三态，解析见 src/lib/table-prefix.ts 的 getTablePrefix()：
    * 未设置 → "ciki_"；自定义值 → 补尾 "_"；"" → 无前缀。
-   * 部署期由 scripts/materialize-secrets.mjs 注入，不在仓库里写死。
+   * 部署期由 `worker/cloudflare.config.ts` 从环境变量注入，不在仓库里写死。
    */
   TABLE_PREFIX?: string
   /**

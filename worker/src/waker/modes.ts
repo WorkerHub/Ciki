@@ -17,7 +17,7 @@
 /** 两种模式：原生 CF Cron Trigger（默认） / waker 回调。 */
 export type WakerMode = 'cron' | 'waker'
 
-/** 模式开关的环境变量名（部署期由 wrangler `[vars]` 或 secrets 注入）。 */
+/** 模式开关的环境变量名（部署期由 cloudflare.config.ts 或 secrets 注入）。 */
 export const WAKER_MODE_ENV = 'WAKER_MODE'
 
 /** 平台地址（waker 模式下 SDK 调注册 API 用）。 */

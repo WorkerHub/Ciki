@@ -1,6 +1,6 @@
-# 本地 `wrangler dev` 的最小 .dev.vars 模板。
+# 本地 `cf dev` 的最小 .dev.vars 模板。
 # 复制成 worker/.dev.vars（已 gitignore）后填入真实值——真实密钥绝不进仓库。
-# 线上同名项由 CI 经 `wrangler deploy --secrets-file` 上传（见 .github/workflows/deploy.yml）。
+# 线上同名项由 CI 经 `cf deploy --secrets-file` 上传（见 .github/workflows/deploy.yml）。
 #
 # ENCRYPTION_KEY：敏感字段的 AES-GCM 加密钥（TOTP 密钥与 SMTP 密码），32 字节，
 # 用 `openssl rand -base64 32` 生成（也接受 64 位 hex）。下面的模板值会被部署脚本
@@ -12,17 +12,17 @@ ENCRYPTION_KEY=ENCRYPTION_KEY_PLACEHOLDER
 SETUP_SECRET=SETUP_SECRET_PLACEHOLDER
 #
 # TABLE_PREFIX（可选，非密钥）：不配置 → 默认 "ciki"（表名 ciki_pages …）；
-# 写成空值 → 无前缀；其他值 → 原样后补尾部下划线。只允许字母、数字、下划线。
-# 注意：保留字 none 只在 CI 侧由 scripts/materialize-secrets.mjs 翻译，本地
-# .dev.vars 不经过它——本地要无前缀就写空值（TABLE_PREFIX=）。
+# 写成空值（TABLE_PREFIX=）→ 无前缀；其他值 → 原样后补尾部下划线。只允许字母、数字、下划线。
+# 本地 `cf dev`（development 模式）由 worker/cloudflare.config.ts 自动读取本文件，
+# shell 环境变量（如 `TABLE_PREFIX=other pnpm dev`）优先级高于本文件；
+# 保留字 none 仅用于 CI 的 GitHub Variables，本地要无前缀直接写空值即可。
 # TABLE_PREFIX=ciki
 #
 # WAKER_SIGNING_KEY（可选，密钥）：月度 R2 孤儿清理的触发开关（规格 §3），三态。
-# 仓库默认 worker/wrangler.toml 中 crons = []（默认仅走 waker 回调，不注册内置 Cron）：
+# 仓库默认 worker/cloudflare.config.ts 中 triggers = []（默认仅走 waker 回调，不注册内置 Cron）：
 # 配了真 key → 按 waker 回调驱动（POST /_waker/execute 验签后执行），
 #        内置 Cron 的 scheduled 检测到 key 存在会自行跳过；
-# 不配     → 默认不自动触发（若在 wrangler.toml 手动配置了 crons，则走内置 Cron；
-#        本地仍可用 `wrangler dev --test-scheduled` 手动测试 scheduled）；
+# 不配     → 默认不自动触发（若在 cloudflare.config.ts 手动配置了 triggers.scheduled，则走内置 Cron）；
 # 写 false → 显式关闭自动清理，两个入口都不跑，管理员手动清理仍可用。
 # 空值或 *_PLACEHOLDER 一律算未配置；保留值只认小写 false。线上同名项由 GitHub Secrets 注入。
 # WAKER_SIGNING_KEY=

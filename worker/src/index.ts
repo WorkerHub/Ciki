@@ -278,7 +278,7 @@ app.onError((err, c) => {
 export default {
   fetch: app.fetch,
   /**
-   * 内置 Cron Trigger（规格 §3）：`wrangler.toml` 里的 `[triggers] crons` 只认 UTC，
+   * 内置 Cron Trigger（规格 §3）：`worker/cloudflare.config.ts` 里的 `triggers.scheduled` 只认 UTC，
    * 每月跑一次，一次跑「图片 + 内容」两套清理。判定只有一个来源
    * （`wakerGateState()`）：已配置 → waker 接管；显式关闭（`false`）→ 自动清理
    * 整体停掉、**不**回落 Cron。两种让路都不跑也不写日志行（下一轮仍由日志表兜底），

@@ -10,7 +10,8 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
-  statSync
+  statSync,
+  writeFileSync
 } from "node:fs"
 import { tmpdir } from "node:os"
 import path from "node:path"
@@ -350,6 +351,17 @@ describe("cloudflare.config.ts：环境变量绑定解析", () => {
         type: "text",
         value: "v1.2.3"
       })
+      for (const secretKey of [
+        "ENCRYPTION_KEY",
+        "SETUP_SECRET",
+        "CLOUDFLARE_API_TOKEN",
+        "CLOUDFLARE_ACCOUNT_ID",
+        "D1_DATABASE_ID"
+      ]) {
+        expect(prod.worker.env[secretKey]).toEqual({ type: "secret" })
+      }
+      // WAKER_SIGNING_KEY 是生产可选项，绝不写进 secrets.required，避免未配时真实 cf deploy 报 10057
+      expect(prod.worker.env.WAKER_SIGNING_KEY).toBeUndefined()
 
       process.env.CLOUDFLARE_ACCOUNT_ID = "CLOUDFLARE_ACCOUNT_ID_PLACEHOLDER"
       process.env.D1_DATABASE_ID = "D1_DATABASE_ID_PLACEHOLDER"
@@ -376,6 +388,164 @@ describe("cloudflare.config.ts：环境变量绑定解析", () => {
         if (saved[key] === undefined) delete process.env[key]
         else process.env[key] = saved[key]
       }
+    }
+  })
+
+  it("development 模式从 .dev.vars 读取 TABLE_PREFIX，支持空值无前缀且 shell 环境变量优先；production 绝不读 .dev.vars", async () => {
+    const { resolveTablePrefix } = await import("../cloudflare.config")
+    const dir = mkdtempSync(path.join(tmpdir(), "ciki-dev-vars-"))
+    const devVarsPath = path.join(dir, ".dev.vars")
+    const saved = process.env.TABLE_PREFIX
+
+    try {
+      delete process.env.TABLE_PREFIX
+
+      // .dev.vars 不存在 → 默认 "ciki"
+      expect(resolveTablePrefix("development", devVarsPath)).toBe("ciki")
+
+      // .dev.vars 注释掉 TABLE_PREFIX → 默认 "ciki"
+      writeFileSync(devVarsPath, "# TABLE_PREFIX=wiki\nENCRYPTION_KEY=abc\n")
+      expect(resolveTablePrefix("development", devVarsPath)).toBe("ciki")
+
+      // .dev.vars 设 TABLE_PREFIX=wiki → "wiki"
+      writeFileSync(devVarsPath, "TABLE_PREFIX=wiki # local prefix\n")
+      expect(resolveTablePrefix("development", devVarsPath)).toBe("wiki")
+
+      // .dev.vars 显式置空 TABLE_PREFIX= → ""（无前缀）
+      writeFileSync(devVarsPath, "TABLE_PREFIX=\n")
+      expect(resolveTablePrefix("development", devVarsPath)).toBe("")
+
+      // shell 环境变量覆盖 .dev.vars
+      writeFileSync(devVarsPath, "TABLE_PREFIX=wiki\n")
+      process.env.TABLE_PREFIX = "other"
+      expect(resolveTablePrefix("development", devVarsPath)).toBe("other")
+
+      // production 模式忽略 .dev.vars，只认 process.env
+      delete process.env.TABLE_PREFIX
+      writeFileSync(devVarsPath, "TABLE_PREFIX=wiki\n")
+      expect(resolveTablePrefix("production", devVarsPath)).toBe("ciki")
+      process.env.TABLE_PREFIX = "none"
+      expect(resolveTablePrefix("production", devVarsPath)).toBe("")
+    } finally {
+      if (saved === undefined) delete process.env.TABLE_PREFIX
+      else process.env.TABLE_PREFIX = saved
+    }
+  })
+
+  it("development 模式按需声明本地可选密钥，production 固定声明 5 项必填且不含可选 WAKER_SIGNING_KEY", async () => {
+    const { resolveSecretBindings } = await import("../cloudflare.config")
+    const dir = mkdtempSync(path.join(tmpdir(), "ciki-dev-secrets-"))
+    const devVarsPath = path.join(dir, ".dev.vars")
+    const keys = [
+      "CLOUDFLARE_API_TOKEN",
+      "CLOUDFLARE_ACCOUNT_ID",
+      "D1_DATABASE_ID",
+      "WAKER_SIGNING_KEY"
+    ] as const
+    const saved = Object.fromEntries(keys.map((k) => [k, process.env[k]]))
+
+    try {
+      for (const k of keys) delete process.env[k]
+
+      writeFileSync(
+        devVarsPath,
+        "ENCRYPTION_KEY=abc\nSETUP_SECRET=def\n# WAKER_SIGNING_KEY=commented\n"
+      )
+      expect(
+        Object.keys(resolveSecretBindings("development", devVarsPath))
+      ).toEqual(["ENCRYPTION_KEY", "SETUP_SECRET"])
+
+      writeFileSync(
+        devVarsPath,
+        "ENCRYPTION_KEY=abc\nSETUP_SECRET=def\nWAKER_SIGNING_KEY=my-key\n"
+      )
+      expect(
+        Object.keys(resolveSecretBindings("development", devVarsPath))
+      ).toEqual(["ENCRYPTION_KEY", "SETUP_SECRET", "WAKER_SIGNING_KEY"])
+
+      expect(
+        Object.keys(resolveSecretBindings("production", devVarsPath))
+      ).toEqual([
+        "ENCRYPTION_KEY",
+        "SETUP_SECRET",
+        "CLOUDFLARE_API_TOKEN",
+        "CLOUDFLARE_ACCOUNT_ID",
+        "D1_DATABASE_ID"
+      ])
+    } finally {
+      for (const k of keys) {
+        if (saved[k] === undefined) delete process.env[k]
+        else process.env[k] = saved[k]
+      }
+    }
+  })
+})
+
+describe("部署护栏：assert-web-dist 与 deploy-worker", () => {
+  it("web/dist/index.html 缺失或为空时 assert-web-dist 退出 1", () => {
+    const dir = mkdtempSync(path.join(tmpdir(), "ciki-assert-dist-"))
+    mkdirSync(path.join(dir, "scripts"))
+    copyFileSync(
+      path.join(repoRoot, "scripts", "assert-web-dist.mjs"),
+      path.join(dir, "scripts", "assert-web-dist.mjs")
+    )
+
+    const missing = spawnSync(
+      process.execPath,
+      [path.join(dir, "scripts", "assert-web-dist.mjs")],
+      { encoding: "utf8" }
+    )
+    expect(missing.status).toBe(1)
+    expect(missing.stderr).toContain("pnpm build:web")
+
+    mkdirSync(path.join(dir, "web", "dist"), { recursive: true })
+    writeFileSync(path.join(dir, "web", "dist", "index.html"), "")
+    const empty = spawnSync(
+      process.execPath,
+      [path.join(dir, "scripts", "assert-web-dist.mjs")],
+      { encoding: "utf8" }
+    )
+    expect(empty.status).toBe(1)
+
+    writeFileSync(path.join(dir, "web", "dist", "index.html"), "<html></html>")
+    const ok = spawnSync(
+      process.execPath,
+      [path.join(dir, "scripts", "assert-web-dist.mjs")],
+      { encoding: "utf8" }
+    )
+    expect(ok.status).toBe(0)
+  })
+
+  it("deploy-worker 裸跑缺必填环境变量时提前退出 1 并点名缺失项", () => {
+    const dir = mkdtempSync(path.join(tmpdir(), "ciki-deploy-guard-"))
+    mkdirSync(path.join(dir, "scripts"))
+    mkdirSync(path.join(dir, "web", "dist"), { recursive: true })
+    copyFileSync(
+      path.join(repoRoot, "scripts", "assert-web-dist.mjs"),
+      path.join(dir, "scripts", "assert-web-dist.mjs")
+    )
+    copyFileSync(
+      path.join(repoRoot, "scripts", "deploy-worker.mjs"),
+      path.join(dir, "scripts", "deploy-worker.mjs")
+    )
+    writeFileSync(path.join(dir, "web", "dist", "index.html"), "<html></html>")
+
+    const res = spawnSync(
+      process.execPath,
+      [path.join(dir, "scripts", "deploy-worker.mjs")],
+      {
+        env: { PATH: process.env.PATH ?? "" },
+        encoding: "utf8"
+      }
+    )
+    expect(res.status).toBe(1)
+    for (const name of [
+      "CLOUDFLARE_ACCOUNT_ID",
+      "D1_DATABASE_ID",
+      "D1_DATABASE_NAME",
+      "APP_VERSION"
+    ]) {
+      expect(res.stderr).toContain(name)
     }
   })
 })

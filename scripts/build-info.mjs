@@ -12,7 +12,7 @@
  *
  * 何时跑：根与 web/worker 的 predev/prebuild/pretypecheck/pretest 钩子；
  * 部署时 deploy.yml 用 `node scripts/build-info.mjs --print` 取同一个版本号，
- * 经 `wrangler deploy --var APP_VERSION=…` 交给 Worker 的 /api/public（§6.3）。
+ * 通过 `APP_VERSION` 环境变量注入 `cloudflare.config.ts`，再经 `cf deploy` 交给 Worker 的 /api/public（§6.3）。
  *
  * 部署版本自证仅依赖 `/api/public` 与本脚本输出，二者互不干扰。
  */

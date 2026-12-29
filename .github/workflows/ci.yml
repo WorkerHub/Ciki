@@ -52,5 +52,6 @@ jobs:
 
       # 部署前最后一道配置校验：cloudflare.config.ts 的三类绑定（D1 / R2 / 静态资源）
       # 能否解析、Worker 能否打包。--dry-run 不联网部署、不写任何线上资源。
+      # 前序 Build 步骤已产出 web/dist，这里仅断言存在后直接跑 dry-run 避免重复构建前端。
       - name: Check deploy config
-        run: pnpm check:deploy
+        run: node scripts/assert-web-dist.mjs && pnpm --filter worker exec cf deploy --dry-run

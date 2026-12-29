@@ -323,7 +323,7 @@ export function mountWakerReceiver<E extends Env>(
   if (key === null) {
     throw new Error(
       `WAKER_MODE=waker 但缺少 signing key（${options.signingKeyEnv ?? WAKER_SIGNING_KEY_ENV}）：` +
-        '请用 `wrangler secret put` 注入建项目时一次性展示的那把 key。',
+        '请用 `cf workers secrets update` 注入建项目时一次性展示的那把 key。',
     )
   }
 
