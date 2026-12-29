@@ -756,6 +756,22 @@
         "missing": "凭证已不存在，列表已刷新。",
         "copyLabel": "复制凭证"
       },
+      "mcp": {
+        "title": "MCP 授权",
+        "description": "已通过 OAuth 2.1 接入本站点 MCP 服务（/mcp）的客户端授权，吊销后立即失效。",
+        "empty": "还没有已授权的 MCP 客户端",
+        "levelRead": "只读",
+        "levelWrite": "读写",
+        "identityAgent": "Agent：{{name}}",
+        "identitySelf": "本人：{{name}}",
+        "grantedAt": "授权于 {{time}}",
+        "revoke": "吊销",
+        "revokeTitle": "吊销该 MCP 授权？",
+        "revokeDescription": "吊销后，客户端「{{client}}」以「{{identity}}」身份持有的访问与刷新令牌将立即失效。",
+        "revokeConfirm": "吊销授权",
+        "revoked": "MCP 授权已吊销，客户端令牌立即失效。",
+        "missing": "该授权已不存在，列表已刷新。"
+      },
       "scope": {
         "label": "空间范围",
         "all": "全部空间",

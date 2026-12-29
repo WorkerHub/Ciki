@@ -18,8 +18,10 @@ import { auth2faRoutes } from "./routes/auth-2fa"
 import { commentRoutes } from "./routes/comments"
 import { fileRoutes } from "./routes/files"
 import { importRoutes } from "./routes/import"
+import { mcpRoutes } from "./routes/mcp"
 import { meRoutes } from "./routes/me"
 import { notificationRoutes } from "./routes/notifications"
+import { oauthRoutes, wellKnownRoutes } from "./routes/oauth"
 import { pageRoutes } from "./routes/pages"
 import { publicRoutes, UNKNOWN_VERSION } from "./routes/public"
 import { readRoutes } from "./routes/read"
@@ -103,14 +105,20 @@ app.use("*", async (c, next) => {
   await next()
 })
 
-// 加密钥 fail closed：TOTP 密钥靠它落库，缺/非法时不放行任何 API。
-app.use("/api/*", async (c, next) => {
+// 加密钥 fail closed：TOTP 密钥与 OAuth CSRF 签名靠它，缺/非法时不放行 API / OAuth / MCP。
+const requireEncryptionKey = async (
+  c: { env: Env; json: (body: unknown, status: 500) => Response },
+  next: () => Promise<void>
+) => {
   if (!isEncryptionKeyUsable(c.env.ENCRYPTION_KEY)) {
     console.error("ENCRYPTION_KEY 缺失、仍是占位值，或不是 32 字节 base64/hex")
     return c.json({ error: "Server misconfigured" }, 500)
   }
   await next()
-})
+}
+app.use("/api/*", requireEncryptionKey)
+app.use("/oauth/*", requireEncryptionKey)
+app.use("/mcp", requireEncryptionKey)
 
 // CSRF 纵深校验：浏览器向非 Bearer 的 /api/* 写操作发出请求时，
 // 若携带 Origin 或 Sec-Fetch-Site 头，则必须为同源（SameSite=Strict 之上的二次防线）。
@@ -243,6 +251,11 @@ app.all("/api/*", (c) => c.json({ error: "Not found" }, 404))
 // waker 回调入口（规格 §3）：必须在 SPA 回落之前挂上，否则 `/_waker/execute`
 // 会被回落成 200 的 index.html，平台会把“没跑”当成功。验签与幂等全在 SDK 里。
 app.route(CALLBACK_MOUNT_PATH, wakerRoutes())
+
+// MCP + OAuth 2.1 入口（规格 §3）：必须在 SPA 回落之前挂载，避免被回落成 index.html。
+app.route("/.well-known", wellKnownRoutes)
+app.route("/oauth", oauthRoutes)
+app.route("/mcp", mcpRoutes)
 
 // PWA 安装清单（规格对齐模板）：由 Worker 动态生成（站点名取 DB 设置 site_name，fallback DEFAULT_SITE_NAME）。
 // 必须在 SPA 回落 app.get("*") 之前注册；缓存口径与 /api/public 对齐。

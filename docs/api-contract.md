@@ -2597,3 +2597,29 @@ Confluence 插件用的入口：插件在设置页的「浏览器插件」卡里
 - 管理员在后台改用户邮箱只作废该用户未用的验证码、**不回退** `email_verified`（改完仍可登录）；「自助改邮箱后重新验证」属后续小单，本契约不含。
 - 站点 `emailConfigured:false` 时收起自助注册入口（普通注册会 503 `EMAIL_NOT_CONFIGURED`）；`emailConfigured:true` 才展示注册表单。
 - 本契约不含：公开分享、多人实时协同、宏、Jira、通用附件、Markdown 存储与邮件通知渠道（SMTP 配置与验证码 plumbing 见「数据模型」与「管理」，邮箱验证码 2FA、找回密码与注册邮箱验证端点见「鉴权」）。
+
+## 五、MCP 与 OAuth 2.1 契约（`schema_v16`）
+
+### 5.1 新增表与迁移（`schema_v16`，不改既有表）
+
+- `{prefix}oauth_clients`：`client_id`（主键）、`client_secret_hash`（可空）、`client_name`、`redirect_uris`（JSON 数组）、`grant_types`、`response_types`、`token_endpoint_auth_method`、`scope`、`created_at`。
+- `{prefix}oauth_authorization_codes`：`code_hash`（主键，SHA-256）、`client_id`、`owner_user_id`、`identity_user_id`、`scope`、`redirect_uri`、`code_challenge`、`resource`、`expires_at`（5 分钟）、`used_at`、`created_at`。一次性消费，用后即删。
+- `{prefix}oauth_tokens`：`id`、`token_hash`（唯一，SHA-256）、`kind`（`access` / `refresh`）、`family_id`、`client_id`、`owner_user_id`、`identity_user_id`、`scope`、`expires_at`（access 1 小时 / refresh 30 天）、`revoked_at`、`last_used_at`、`created_at`。与 `api_tokens` / `import_tokens` 物理隔离。
+- `{prefix}oauth_mcp_audit`：`id`、`owner_user_id`、`identity_user_id`、`client_id`、`client_name`、`tool_name`、`page_id`、`revision_id`、`comment_id`、`created_at`。支撑版本历史与评论区 `viaClientName`（展示「操作身份 via 客户端名」）及安全审计。
+
+### 5.2 端点清单
+
+| 端点                                      | 方法       | 鉴权                         | 说明                                                                                                                                                               |
+| ----------------------------------------- | ---------- | ---------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `/.well-known/oauth-protected-resource`   | GET        | 公开                         | RFC 9728 受保护资源元数据（`resource: "<origin>/mcp"`）                                                                                                            |
+| `/.well-known/oauth-authorization-server` | GET        | 公开                         | RFC 8414 授权服务器元数据                                                                                                                                          |
+| `/oauth/register`                         | POST       | 公开（同 IP 10 次/小时）     | RFC 7591 DCR；仅允许 `https` 及回环 `http`（`localhost`/`127.0.0.1`/`[::1]`），禁通配符/fragment/userinfo                                                          |
+| `/oauth/authorize`                        | GET / POST | Ciki 会话 Cookie             | 强制 `response_type=code` 与 PKCE `S256`；防开放重定向；consent 页展示自报客户端名、只读/读写与身份选择，POST 走同源 + HMAC CSRF 校验                              |
+| `/oauth/token`                            | POST       | Client + PKCE                | `authorization_code` 换令牌；`refresh_token` 轮换，检测重放立即吊销整个 `family_id`                                                                                |
+| `/oauth/revoke`                           | POST       | Client                       | RFC 7009 吊销（吊销 refresh 连带吊销同家族 access）                                                                                                                |
+| `/mcp`                                    | POST       | Bearer（OAuth access token） | Streamable HTTP JSON-RPC 2.0（`initialize` / `notifications/initialized` / `ping` / `tools/list` / `tools/call`）；无状态；单家族 120 次/分钟；`GET /mcp` 返回 405 |
+| `/api/me/mcp-grants`                      | GET        | Ciki 会话 Cookie             | 查询本人名下有效 MCP 授权（按家族聚合）                                                                                                                            |
+| `/api/me/mcp-grants/:id`                  | DELETE     | Ciki 会话 Cookie             | 吊销本人名下单条 MCP 授权家族                                                                                                                                      |
+
+- 既有响应增补可选字段：`GET /api/pages/:id/revisions` 增补 `editorName` 与 `viaClientName`；`GET /api/pages/:id/comments` 增补 `viaClientName`。
+- 停用或删除 Agent / Owner 账号时，关联 MCP 令牌立即失效并在彻底删除时级联清理 `oauth_tokens` 与 `oauth_authorization_codes`。

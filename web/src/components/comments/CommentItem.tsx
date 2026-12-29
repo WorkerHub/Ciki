@@ -108,6 +108,11 @@ export function CommentItem({
               Agent
             </Badge>
           ) : null}
+          {comment.viaClientName ? (
+            <span className="text-xs text-muted-foreground">
+              via {comment.viaClientName}
+            </span>
+          ) : null}
           <time
             dateTime={comment.createdAt}
             title={formatDateTime(comment.createdAt)}

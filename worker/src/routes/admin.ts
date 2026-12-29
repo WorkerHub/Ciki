@@ -31,6 +31,7 @@ import {
 import { deleteTotp } from "../db/queries/totp"
 import { deleteUserPasskeys } from "../db/queries/passkeys"
 import { deleteUserEmailCodes } from "../db/queries/email-codes"
+import { deleteUserOAuthRecords } from "../db/queries/oauth"
 import { clearPasswordResetCredentials } from "../core/password-reset"
 import { deleteUserSessions } from "../core/session"
 import {
@@ -382,6 +383,7 @@ async function cleanupAndDeleteUserAccount(
   await deleteUserPasskeys(db, prefix, targetId)
   await deleteTotp(db, prefix, targetId)
   await deleteUserEmailCodes(db, prefix, targetId)
+  await deleteUserOAuthRecords(db, prefix, targetId)
   await deleteSpaceMembershipsForUser(db, prefix, targetId)
   await db.batch([
     db

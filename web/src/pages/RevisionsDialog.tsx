@@ -278,6 +278,13 @@ export function RevisionsDialog({
                             {formatDateTime(revision.createdAt)} ·{" "}
                             {formatRelative(revision.createdAt)}
                           </span>
+                          {revision.viaClientName ? (
+                            <span className="max-w-full truncate text-[11px] text-muted-foreground">
+                              {revision.editorName
+                                ? `${revision.editorName} via ${revision.viaClientName}`
+                                : `via ${revision.viaClientName}`}
+                            </span>
+                          ) : null}
                         </button>
                         {isSelected ? (
                           <span

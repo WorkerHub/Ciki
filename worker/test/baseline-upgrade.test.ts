@@ -220,17 +220,31 @@ describe("最终形态存量库 → 单条 schema_v1：只动账本", () => {
     expect(result.migrations).toEqual(migrationList("applied"))
     expect(ledgerNames(context)).toEqual(SORTED_MIGRATION_NAMES)
 
-    // 坍缩不改任何基线结构；追加的 schema_v11 增加 notifications 表及索引。
+    // 坍缩不改任何基线结构；追加的 schema_v11/v15/v16 增加新表及索引。
     const expectedTables = [
       ...beforeTables,
       tableName(PREFIX, "notifications"),
-      tableName(PREFIX, "content_ref_scan")
+      tableName(PREFIX, "content_ref_scan"),
+      tableName(PREFIX, "oauth_clients"),
+      tableName(PREFIX, "oauth_authorization_codes"),
+      tableName(PREFIX, "oauth_tokens"),
+      tableName(PREFIX, "oauth_mcp_audit")
     ].sort()
     const expectedIndexes = [
       ...beforeIndexes,
       `${PREFIX}notifications_recipient_created`,
       `${PREFIX}notifications_recipient_read`,
-      `sqlite_autoindex_${tableName(PREFIX, "content_ref_scan")}_1`
+      `sqlite_autoindex_${tableName(PREFIX, "content_ref_scan")}_1`,
+      `sqlite_autoindex_${tableName(PREFIX, "oauth_clients")}_1`,
+      `sqlite_autoindex_${tableName(PREFIX, "oauth_authorization_codes")}_1`,
+      `sqlite_autoindex_${tableName(PREFIX, "oauth_tokens")}_1`,
+      `idx_${PREFIX}oauth_codes_client`,
+      `idx_${PREFIX}oauth_tokens_family`,
+      `idx_${PREFIX}oauth_tokens_owner`,
+      `idx_${PREFIX}oauth_tokens_identity`,
+      `idx_${PREFIX}oauth_mcp_audit_revision`,
+      `idx_${PREFIX}oauth_mcp_audit_comment`,
+      `idx_${PREFIX}oauth_mcp_audit_page`
     ].sort()
     expect(tableNames(context).sort()).toEqual(expectedTables)
     expect(indexNames(context).sort()).toEqual(expectedIndexes)
@@ -366,7 +380,8 @@ describe("全新库与幂等", () => {
       "schema_v12",
       "schema_v13",
       "schema_v14",
-      "schema_v15"
+      "schema_v15",
+      "schema_v16"
     ])
 
     const tables = tableNames(context)

@@ -1,7 +1,7 @@
 import { ArrowLeft, KeyRound, Mail, ShieldAlert } from "lucide-react"
 import { useCallback, useEffect, useRef, useState } from "react"
 import { Trans, useTranslation } from "react-i18next"
-import { Link, useNavigate } from "react-router"
+import { Link, useNavigate, useSearchParams } from "react-router"
 import { AuthShell } from "@/components/AuthShell"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
@@ -57,6 +57,7 @@ const METHOD_KEYS: Record<TwoFaMethod, string> = {
 export function LoginPage() {
   const { t } = useTranslation()
   const navigate = useNavigate()
+  const [searchParams] = useSearchParams()
   const siteName = useSiteStore((state) => state.name)
   const emailConfigured = useSiteStore((state) => state.emailConfigured)
   const siteLoaded = useSiteStore((state) => state.loaded)
@@ -93,6 +94,19 @@ export function LoginPage() {
   const finishLogin = async () => {
     await refreshMe()
     setRestricted(false)
+    const rawNext = searchParams.get("next") ?? ""
+    if (
+      rawNext.startsWith("/") &&
+      !rawNext.startsWith("//") &&
+      !/[\r\n]/.test(rawNext)
+    ) {
+      if (rawNext.startsWith("/oauth/")) {
+        window.location.assign(rawNext)
+        return
+      }
+      navigate(rawNext, { replace: true })
+      return
+    }
     navigate("/", { replace: true })
   }
 
