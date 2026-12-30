@@ -183,6 +183,12 @@ Ciki 采用专表与职责分离设计，API 令牌分为两种类型（`kind`�
 - 返回 `since` 之后的可见空间变更事件（`created` / `updated` / `moved` / `deleted` / `restored`），按时间与单调 ID 升序排列；使用 `next_cursor` 翻页不重不漏。
 - 保留期 30 天，超出返回 `410`（`code: "RETENTION_EXCEEDED"`）。
 
+### 2.9 获取页面渲染预览 HTML
+
+- **请求**：`GET /api/read/pages/:id/preview`（仅 API 侧，无 MCP 工具）
+- 返回 `Content-Type: text/html; charset=utf-8` 的内联样式自包含 HTML，供 Agent 自检标题、表格与图片结构；`excalidraw` 与 `htmlEmbed` 渲染为带类型标注的占位块。
+- 响应附带严格 `Content-Security-Policy: sandbox`（不带 `allow-scripts`）与 `X-Content-Type-Options: nosniff`；无权或已删页面返回 404。
+
 ---
 
 ## 三、写接口（建页与改页）

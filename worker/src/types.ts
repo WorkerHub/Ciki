@@ -18,7 +18,7 @@ export interface Env {
   CONTENT: R2Bucket
   /** Workers Static Assets：前端构建产物 web/dist。 */
   ASSETS: Fetcher
-  /** setup / 数据库维护的 X-Setup-Secret 令牌（仓库级 secret）。 */
+  /** setup / 部署自动迁移的 X-Setup-Secret 令牌（仓库级 secret）。 */
   SETUP_SECRET: string
   /**
    * 敏感字段的 AES-GCM 加密钥（仓库级 secret）：32 字节，base64 或 hex。
@@ -46,7 +46,7 @@ export interface Env {
   /**
    * 组织级共用 Cloudflare API Token（部署与 Worker 运行时是同一把，来自 CI）。
    *
-   * 运行时只用于「系统管理 → 数据库维护」取库体积：调 D1 REST API 需要
+   * 运行时只用于「系统管理 → 其他」取库体积：调 D1 REST API 需要
    * `Account > D1 > Read`。缺失、空值或仍是 `*_PLACEHOLDER` 时视为未配置，
    * 体积回退为 `null`（前端显示「不可得」），见 src/core/d1-size.ts。
    */

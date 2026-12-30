@@ -70,11 +70,11 @@
 - `schema_v15`：新增 `content_ref_scan` 表（`content_hash TEXT PRIMARY KEY`、`file_keys TEXT NOT NULL`、`scanned_at TEXT NOT NULL`），用于缓存 R2 图片清理对历史版本内容对象的引用扫描结果。
 - `schema_v16`：新增 `oauth_clients`、`oauth_authorization_codes`、`oauth_tokens`、`oauth_mcp_audit` 四表，支撑 Streamable HTTP MCP 与 OAuth 2.1 + DCR。
 - `schema_v17`：新增 `page_changes` 表（单调自增事件游标、30 天保留期）并为 `pages` 表追加 `deleted_by` 列，支撑变更通知流（R15）与回收站删除者展示（R12）。
-- 已是当前形态的库再点一次只显示 `skipped`（空操作）；升级中断后重跑结果一致（校验全只读、建表全幂等、账本收敛）。
+- 已是当前形态的库重复执行 `POST /api/setup` 只显示 `skipped`（空操作）；升级中断后重跑结果一致（校验全只读、建表全幂等、账本收敛）。
 
 今后结构变化只在末尾追加新的 `schema_vN`（新表/新索引写进本条迁移自己的 sql，不改 `schema_v1` 基线清单），`schema_v1` 不得改名、改内容或调序。
 
-**升级前必须记下回退点**：升级入口是「系统管理 → 数据库维护 → 检查并升级数据库」，点之前先跑一次 `cf d1 time-travel get-bookmark <database-id>`，把输出的 bookmark 留档（Time Travel 始终开启，回溯窗口为最近 30 天，Workers Free 套餐 7 天；注意 `cf d1` 接收 D1 Database ID）。不要再试 D1 SQL 导出：库里有 FTS5 虚拟表，Cloudflare 会拒绝（`cannot export databases with virtual tables (fts5)`）。回退只能按这个 bookmark 还原（`cf d1 time-travel restore <database-id> --bookmark=<bookmark>`，原地覆盖整库）；Time Travel 只管 D1，R2 里的正文对象不可变、不参与回退。
+**自动化迁移与回退点**：增量数据库迁移已移交部署流水线（`.github/workflows/deploy.yml`）自动执行——每次 Worker 部署成功后，CI 会携带 `X-Setup-Secret` 自动调用 `POST /api/setup` 完成迁移并校验账本（系统管理 UI 不再提供手动升级按钮）。涉及高风险结构变更前可先跑 `cf d1 time-travel get-bookmark <database-id>` 留档回退点（Time Travel 始终开启，回溯窗口为最近 30 天，Workers Free 套餐 7 天；注意 `cf d1` 接收 D1 Database ID）。不要再试 D1 SQL 导出：库里有 FTS5 虚拟表，Cloudflare 会拒绝（`cannot export databases with virtual tables (fts5)`）。回退只能按这个 bookmark 还原（`cf d1 time-travel restore <database-id> --bookmark=<bookmark>`，原地覆盖整库）；Time Travel 只管 D1，R2 里的正文对象不可变、不参与回退。
 
 回滚方式（整库重置）：删掉该前缀下的全部业务表与索引，并从账本删掉对应行（`DELETE FROM _{prefix}schema_migrations`），即回到未初始化状态；生产库执行前必须经用户批准，UI 不提供删表/清库入口。**跑过 `schema_v1` 的库不能靠删表回到旧结构**——要回到升级前只能按升级前记下的 Time Travel bookmark 还原（`cf d1 time-travel restore <database-id> --bookmark=<bookmark>`）。
 
@@ -520,7 +520,7 @@ waker 客户端 SDK 的 `executionId` 幂等账本：`execution_id` TEXT PK、`j
 
 #### POST /api/admin/r2-cleanup（管理员会话）
 
-手动触发一轮 R2 孤儿清理：跳板是「系统管理 → 数据库维护」页的两步 UI（第一步 dry run 预览、第二步实跑再确认；按钮与文案见前端单）。
+手动触发一轮 R2 孤儿清理：入口在「系统管理 → 其他」页的两步 UI（第一步 dry run 预览、第二步实跑再确认；按钮与文案见前端单）。
 
 请求体可选：`{"dryRun": true}` 只算不删；缺省或 `false` 为真实删除；`{"kind": "images"|"content"}` 选桶——`images`（缺省，扫 `ciki-assets`）或 `content`（扫 `ciki-content`，即正文对象 GC）。不传 `kind` 的老调用行为不变。
 
@@ -588,7 +588,7 @@ waker 客户端 SDK 的 `executionId` 幂等账本：`execution_id` TEXT PK、`j
 }
 ```
 
-`lastRun` 是最近一轮**真实**运行（`dry_run=0` 且 `status<>"skipped"`），从未跑过为 `null`。这是「系统管理 → 数据库维护」页那一行摘要的唯一数据源。
+`lastRun` 是最近一轮**真实**运行（`dry_run=0` 且 `status<>"skipped"`），从未跑过为 `null`。这是「系统管理 → 其他」页那一行摘要的唯一数据源。
 
 `running` 是此刻的运行态，读该类清理在 `system_settings` 的锁行、按 30 分钟 TTL 判它是否仍有效（另一类在跑不影响本类）：
 
@@ -608,7 +608,7 @@ waker 客户端 SDK 的 `executionId` 幂等账本：`execution_id` TEXT PK、`j
 
 #### GET /api/admin/storage（管理员会话）
 
-「数据库维护」页的体积与数量口径：
+「系统管理 → 其他」页的体积与数量口径：
 
 ```json
 {
@@ -2470,6 +2470,10 @@ Confluence 插件用的入口：插件在设置页的「浏览器插件」卡里
 - 带 `?format=json` 时改回真源：`{…, "content_json": "{\"type\":\"doc\",…}"}`（不再返回 `markdown`），正文从内容桶按 `pages.content_hash` 取回；`content_json` 的 snake_case 字段名与内容都是冻结契约的一部分，**不随内容上 R2 改变**。
 - 页面不存在或已软删 → 404 `{"error":"Page not found"}`；所属空间非令牌用户可见也同样 404（不泄露存在性）。
 
+#### GET /api/read/pages/:id/preview
+
+页面渲染预览（R16，仅 API 侧，无 MCP 工具）：返回内联样式的自包含 HTML 文档（`Content-Type: text/html; charset=utf-8`），保留标题、表格、代码块与图片引用，将 `excalidraw` / `htmlEmbed` 富节点替换为带节点类型标注的占位块。响应强制下发严格 `Content-Security-Policy: sandbox`（不带 `allow-scripts`）、`X-Content-Type-Options: nosniff` 与 `Cache-Control: no-store`。无权、不存在或已软删页面回 404。
+
 #### GET /api/read/pages/:id/versions
 
 分页列出页面历史版本（含已软删除页面，供恢复前核对）。支持 `?limit=1..50`（默认 20）、`?offset=0..`、`?include_content=1`（附带正文，默认 `markdown`，`?format=json` 切 TipTap JSON）；响应头带 `X-Has-More` / `X-Limit` / `X-Offset`。
@@ -2684,8 +2688,8 @@ Confluence 插件用的入口：插件在设置页的「浏览器插件」卡里
 - 页面读态渲染 `contentHtml`；编辑态使用 `contentJson`。外链图片以 `data-original-src` + `data-confluence-img` 呈现「未转存」。文字颜色/高亮/单元格底色以及行内字号在 `contentHtml` 里是 data 载具（见「服务端消毒规则」），由读态扩展还原成内联样式，前端不要另外拼内联样式。
 - 代码块折叠：`content_html` 里三态由 `pre[data-collapsed]` 承载（`"true"` / `"false"` / 无此属性），读态由编辑器扩展还原成节点属性 `collapsed`。无属性时的初始状态由前端按代码行数自动决定（>20 行折叠、≤20 行展开）——这是前端行为，服务端不参与、也不在 `content_html` 里预判。折叠只影响显示：MD 派生仍是围栏代码块、`collapsed` 丢弃，属已知降级。
 - 上传：正文图（编辑器、粘贴、补抓）走 `POST /api/files`（落 `pages/`）；插件导入走 `POST /api/import/files`（落 `imports/`）；外部连接器走写接口的 `POST /api/write/files`（同样落 `pages/`，四键响应与导入口一致）；Profile 页头像走 `POST /api/me/avatar`，响应即最新 `Me`，不再「先上传拿 key、再 PUT /api/me/profile」。图片地址白名单（前后端同义）需同时接受平铺与 `pages|imports/` 前缀，否则新图会被判成「未转存」。
-- 「数据库维护」页的最近一轮清理摘要取 `GET /api/admin/r2-cleanup` 的 `lastRun`，渲染一行（运行时间 + 计数）；手动清理走两步 UI：第一步 dry run 预览可清理数（`prunable`）与总大小（`prunableBytes`），第二步确认后实跑（`truncated: true` 时提示还有剩余）；`running` 非空时按钮禁用并显示「清理进行中」。按钮文案与确认细节见前端单。
-- 「数据库维护」页的体积行：一行 `数据库体积 X · 图片体积 Y · 正文体积 Z · 页面 N`，体积一律用 `formatBytes` 渲染（不另写格式化）。`databaseSizeBytes` 为 `null` 时写「不可得」；`assetsSizeBytes` / `contentSizeBytes` 为 `null` 时**整项不渲染**（与 D1 同一降级思路，不显示 0 或估算数），空桶的真 0 照实显示 `0 B`；`*ObjectCount` 本期不显示。
+- 「系统管理 → 其他」页的最近一轮清理摘要取 `GET /api/admin/r2-cleanup` 的 `lastRun`，渲染一行（运行时间 + 计数）；手动清理走两步 UI：第一步 dry run 预览可清理数（`prunable`）与总大小（`prunableBytes`），第二步确认后实跑（`truncated: true` 时提示还有剩余）；`running` 非空时按钮禁用并显示「清理进行中」。按钮文案与确认细节见前端单。
+- 「系统管理 → 其他」页的体积行：一行 `数据库体积 X · 图片体积 Y · 正文体积 Z · 页面 N`，体积一律用 `formatBytes` 渲染（不另写格式化）。`databaseSizeBytes` 为 `null` 时写「不可得」；`assetsSizeBytes` / `contentSizeBytes` 为 `null` 时**整项不渲染**（与 D1 同一降级思路，不显示 0 或估算数），空桶的真 0 照实显示 `0 B`；`*ObjectCount` 本期不显示。
 - 设置页的两张卡：`API Token` 卡用 `GET/POST /api/me/tokens`、`PUT /api/me/tokens/:id/name`、`PUT /api/me/tokens/:id/spaces`、`DELETE /api/me/tokens/:id`（列表只回未吊销，创建 201 回明文一次、成功后面板一律重拉列表，不本地拼行）；「浏览器插件」卡用 `GET/POST /api/me/import-tokens` 与 `DELETE /api/me/import-tokens/:id`。
 - 明暗模式（自动 / 亮色 / 暗色，mode）维持现状只存本地（客户端 localStorage 持久化），主题风格（Nova / 纸面 / 自然 / 墨纸 / Notion / 手绘，themeStyle）跟用户账号走（服务端 users.theme_style 持久化，GET /api/me 返回、PUT /api/me/theme 更新）。
 - 注册后按 `emailVerificationRequired` 分流：`true` → 跳「验证邮箱」页（输入 6 位码调 `POST /api/auth/email/verify`，页面提供重发按钮调 `POST /api/auth/email/resend`）；`false`（首个管理员、管理员后台建号）→ 直接去登录。该字段缺失视为 `false`。

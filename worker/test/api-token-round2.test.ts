@@ -823,4 +823,145 @@ describe("第二轮 API Token 与 MCP 缺口：R11 版本 / R12 回收站 / R13 
     )
     expect(events[0].actor_name).toContain("via Gemini Round2")
   })
+
+  it("R16：GET /api/read/pages/:id/preview 返回带严格 sandbox CSP 的自包含 HTML 预览，含表格/图片与富节点占位", async () => {
+    const { env } = await initializedContext()
+    const admin = await adminSession(env)
+    const { token } = await createApiToken(env, admin, "write")
+    const otherUser = await userSession(env, admin)
+    const { token: otherToken } = await createApiToken(env, otherUser, "read")
+    const privateSpace = await createSpaceViaSession(env, admin, "私有预览空间")
+
+    const imgKey = "pages/55555555-5555-4555-8555-555555555555.png"
+    const sceneKey = "pages/66666666-6666-4666-8666-666666666666.json"
+    const embedKey = "embeds/77777777-7777-4777-8777-777777777777.html"
+
+    const previewDoc = {
+      type: "doc",
+      content: [
+        {
+          type: "heading",
+          attrs: { level: 2 },
+          content: [{ type: "text", text: "排版验收章节" }]
+        },
+        {
+          type: "table",
+          content: [
+            {
+              type: "tableRow",
+              content: [
+                {
+                  type: "tableHeader",
+                  content: [
+                    {
+                      type: "paragraph",
+                      content: [{ type: "text", text: "指标" }]
+                    }
+                  ]
+                },
+                {
+                  type: "tableHeader",
+                  content: [
+                    {
+                      type: "paragraph",
+                      content: [{ type: "text", text: "结果" }]
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              type: "tableRow",
+              content: [
+                {
+                  type: "tableCell",
+                  content: [
+                    {
+                      type: "paragraph",
+                      content: [{ type: "text", text: "延迟" }]
+                    }
+                  ]
+                },
+                {
+                  type: "tableCell",
+                  content: [
+                    {
+                      type: "paragraph",
+                      content: [{ type: "text", text: "12ms" }]
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          type: "image",
+          attrs: { src: `/api/files/${imgKey}`, alt: "架构截图" }
+        },
+        {
+          type: "excalidraw",
+          attrs: { sceneKey }
+        },
+        {
+          type: "htmlEmbed",
+          attrs: { key: embedKey, name: "chart.html", height: 360 }
+        }
+      ]
+    }
+
+    const created = (await (
+      await bearer(env, token, "POST", "/api/write/pages", {
+        space_id: privateSpace.id,
+        title: "渲染预览测试页",
+        content_json: previewDoc
+      })
+    ).json()) as { id: number }
+
+    const res = await bearer(
+      env,
+      token,
+      "GET",
+      `/api/read/pages/${created.id}/preview`
+    )
+    expect(res.status).toBe(200)
+    expect(res.headers.get("content-type")).toBe("text/html; charset=utf-8")
+    expect(res.headers.get("x-content-type-options")).toBe("nosniff")
+    const csp = res.headers.get("content-security-policy") ?? ""
+    expect(csp).toContain("sandbox")
+    expect(csp).not.toContain("allow-scripts")
+    expect(csp).toContain("default-src 'none'")
+
+    const html = await res.text()
+    expect(html).toContain("<!DOCTYPE html>")
+    expect(html).toContain("<style>")
+    expect(html).toContain("<h1>渲染预览测试页</h1>")
+    expect(html).toContain("<h2>排版验收章节</h2>")
+    expect(html).toContain("<table>")
+    expect(html).toContain("12ms")
+    expect(html).toContain(`/api/files/${imgKey}`)
+    expect(html).toContain('data-node-type="excalidraw"')
+    expect(html).toContain(sceneKey)
+    expect(html).toContain('data-node-type="htmlEmbed"')
+    expect(html).toContain("chart.html")
+
+    // 无权访问者回 404 不泄露存在性
+    expect(
+      (
+        await bearer(
+          env,
+          otherToken,
+          "GET",
+          `/api/read/pages/${created.id}/preview`
+        )
+      ).status
+    ).toBe(404)
+
+    // 软删除后回 404
+    await bearer(env, token, "DELETE", `/api/write/pages/${created.id}`)
+    expect(
+      (await bearer(env, token, "GET", `/api/read/pages/${created.id}/preview`))
+        .status
+    ).toBe(404)
+  })
 })

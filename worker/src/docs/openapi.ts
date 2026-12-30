@@ -1394,6 +1394,49 @@ export function buildOpenApiSpec(version: string): Record<string, unknown> {
           }
         }
       },
+      "/api/read/pages/{id}/preview": {
+        get: {
+          summary: "获取页面渲染预览 HTML",
+          description:
+            "返回内联样式的自包含页面预览 HTML（仅 API 侧，用于 Agent 自检结构与排版）。保留表格与图片引用，excalidraw 与 htmlEmbed 富节点渲染为带类型标注的占位块；响应下发严格 sandbox CSP（无脚本执行）。",
+          security: [{ ReadTokenAuth: [] }, { WriteTokenAuth: [] }],
+          parameters: [
+            {
+              name: "id",
+              in: "path",
+              required: true,
+              schema: { type: "integer" },
+              description: "页面十进制正整数 ID"
+            }
+          ],
+          responses: {
+            "200": {
+              description: "自包含预览 HTML（带严格 sandbox CSP）",
+              content: {
+                "text/html; charset=utf-8": {
+                  schema: { type: "string" }
+                }
+              }
+            },
+            "401": {
+              description: "未携带合法令牌",
+              content: {
+                "application/json": {
+                  schema: { $ref: "#/components/schemas/ErrorResponse" }
+                }
+              }
+            },
+            "404": {
+              description: "页面不存在、已删除或无权访问",
+              content: {
+                "application/json": {
+                  schema: { $ref: "#/components/schemas/ErrorResponse" }
+                }
+              }
+            }
+          }
+        }
+      },
       "/api/read/pages/{id}/versions": {
         get: {
           summary: "获取页面版本历史",
