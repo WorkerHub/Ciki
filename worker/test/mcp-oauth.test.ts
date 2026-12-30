@@ -658,7 +658,7 @@ describe("MCP 端到端：11 个工具、bot 权限隔离、富节点保护、�
     const roList = await mcpRpc(env, roGrant.accessToken, "tools/list")
     expect(roList.res.status).toBe(200)
     const roNames = roList.body.result.tools.map((t: any) => t.name)
-    expect(roNames).toHaveLength(5)
+    expect(roNames).toHaveLength(8)
     expect(roNames).not.toContain("create_page")
 
     const roWriteAttempt = await callTool(
@@ -698,7 +698,7 @@ describe("MCP 端到端：11 个工具、bot 权限隔离、富节点保护、�
     expect(init.body.result.capabilities).toEqual({ tools: {} })
 
     const rwList = await mcpRpc(env, rwGrant.accessToken, "tools/list")
-    expect(rwList.body.result.tools).toHaveLength(11)
+    expect(rwList.body.result.tools).toHaveLength(18)
 
     // list_spaces：只见 spaceA，绝不见 spaceB
     const spacesRes = await callTool(env, rwGrant.accessToken, "list_spaces")

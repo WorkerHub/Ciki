@@ -3,6 +3,7 @@ import { DEFAULT_SITE_NAME } from "./core/identity"
 import { runAllBucketCleanups } from "./core/r2-cleanup"
 import { isEncryptionKeyUsable } from "./core/secret-box"
 import { wakerGateState } from "./core/waker-gate"
+import { pruneExpiredPageChanges } from "./db/queries/page-changes"
 import { getSetting } from "./db/queries/settings"
 import { buildOpenApiSpec } from "./docs/openapi"
 import { buildWebAppManifest } from "./lib/manifest"
@@ -316,6 +317,19 @@ export default {
       return
     }
     try {
+      const prefix = getTablePrefix(env)
+      const prunedChanges = await pruneExpiredPageChanges(env.DB, prefix).catch(
+        (err) => {
+          console.error(
+            "scheduled page_changes prune failed:",
+            err instanceof Error ? err.message : String(err)
+          )
+          return 0
+        }
+      )
+      if (prunedChanges > 0) {
+        console.info("scheduled page_changes pruned:", prunedChanges)
+      }
       // 图片与内容两套清理在同一次触发里依次跑；某一类被别的入口占着锁只跳过那一类。
       const outcomes = await runAllBucketCleanups(env, {
         trigger: "cron",

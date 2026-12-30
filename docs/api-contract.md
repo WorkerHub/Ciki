@@ -68,6 +68,8 @@
 - `schema_v13`：为 `users` 表追加 `theme_style` 列（`TEXT NOT NULL DEFAULT 'nova'`），支持主题风格（Nova / 纸面 / 自然 / 墨纸 / Notion / 手绘）与用户账号绑定同步。
 - `schema_v14`：为 `passkey_credentials` 表追加 `name` 列（`TEXT NOT NULL DEFAULT ''`，存量行按创建时间顺序回填「Passkey 1」「Passkey 2」…），为 `user_2fa` 表追加 `totp_name` 列（`TEXT NOT NULL DEFAULT ''`，存量已启用 TOTP 回填「TOTP」），支撑 Passkey 与 TOTP 自定义命名、展示与改名。
 - `schema_v15`：新增 `content_ref_scan` 表（`content_hash TEXT PRIMARY KEY`、`file_keys TEXT NOT NULL`、`scanned_at TEXT NOT NULL`），用于缓存 R2 图片清理对历史版本内容对象的引用扫描结果。
+- `schema_v16`：新增 `oauth_clients`、`oauth_authorization_codes`、`oauth_tokens`、`oauth_mcp_audit` 四表，支撑 Streamable HTTP MCP 与 OAuth 2.1 + DCR。
+- `schema_v17`：新增 `page_changes` 表（单调自增事件游标、30 天保留期）并为 `pages` 表追加 `deleted_by` 列，支撑变更通知流（R15）与回收站删除者展示（R12）。
 - 已是当前形态的库再点一次只显示 `skipped`（空操作）；升级中断后重跑结果一致（校验全只读、建表全幂等、账本收敛）。
 
 今后结构变化只在末尾追加新的 `schema_vN`（新表/新索引写进本条迁移自己的 sql，不改 `schema_v1` 基线清单），`schema_v1` 不得改名、改内容或调序。
@@ -2468,6 +2470,18 @@ Confluence 插件用的入口：插件在设置页的「浏览器插件」卡里
 - 带 `?format=json` 时改回真源：`{…, "content_json": "{\"type\":\"doc\",…}"}`（不再返回 `markdown`），正文从内容桶按 `pages.content_hash` 取回；`content_json` 的 snake_case 字段名与内容都是冻结契约的一部分，**不随内容上 R2 改变**。
 - 页面不存在或已软删 → 404 `{"error":"Page not found"}`；所属空间非令牌用户可见也同样 404（不泄露存在性）。
 
+#### GET /api/read/pages/:id/versions
+
+分页列出页面历史版本（含已软删除页面，供恢复前核对）。支持 `?limit=1..50`（默认 20）、`?offset=0..`、`?include_content=1`（附带正文，默认 `markdown`，`?format=json` 切 TipTap JSON）；响应头带 `X-Has-More` / `X-Limit` / `X-Offset`。
+
+#### GET /api/read/trash
+
+分页列出可见空间内的回收站子树根（含 `deleted_at`、`deleted_by`、`deleted_by_name`、`child_count`），支持 `?space_id=` 过滤及 `?limit=1..50`（默认 20）/`?offset=0..`；响应头带 `X-Has-More` / `X-Limit` / `X-Offset`。
+
+#### GET /api/read/changes?since=<ISO8601>
+
+按时间与单调事件 ID 升序分页返回可见空间内的页面变更事件（`created` / `updated` / `moved` / `deleted` / `restored`）。支持 `?cursor=<next_cursor>`、`?space_id=`、`?limit=1..50`（默认 20）/`?offset=`；保留期 30 天，超出返回 `410 RETENTION_EXCEEDED`。
+
 #### GET /api/read/pages/:id/comments
 
 按时间升序分页返回指定页面的未删除评论（与 MCP `list_comments` 对齐）。支持 `?limit=1..200`（默认 50）与 `?offset=0..`；页面无权或不存在回 404：
@@ -2584,6 +2598,19 @@ Confluence 插件用的入口：插件在设置页的「浏览器插件」卡里
 
 - `POST /api/write/pages/batch-move`：请求体 `{"items": [{"id", "parent_id", "index", "space_id"?}]}`（1–100 项），按顺序逐项移动，部分失败不回滚已成功项，返回 `{"results": [{"id", "ok", "space_id"?, "parent_id"?, "sort_order"?, "updated_at"?, "status"?, "error"?, "code"?}]}`。
 - `POST /api/write/pages/batch-delete`：请求体 `{"ids": [1, 2]}`（1–100 项），按顺序逐项软删，部分失败不回滚已成功项，返回 `{"results": [{"id", "ok", "status"?, "error"?}]}`。
+
+#### POST /api/write/pages/:id/versions/:version_no/restore
+
+恢复页面到指定历史版本（始终追加一条新版本记录，不回滚 `version_no`；支持可选乐观锁 `expected_version_no` / `expected_updated_at`；对已软删除页面恢复版本时不自动取消软删）。响应含最新 `version_no`、`updated_at`、`url`、`deleted`。
+
+#### POST /api/write/pages/:id/restore 与 DELETE /api/write/pages/:id/permanent
+
+- `POST /api/write/pages/:id/restore`：恢复软删除页面及其整棵子树；原父页缺失或已删时自动恢复至原空间根级并返回 `restored_to_root: true`；未删页面回 `409 PAGE_NOT_DELETED`。
+- `DELETE /api/write/pages/:id/permanent`：彻底删除已软删除页面及其子树（不可逆，连带清理版本与评论，返回 `deleted_count`）；未删页面回 `409 PAGE_NOT_DELETED`。
+
+#### POST /api/write/pages/:id/duplicate
+
+直接复制源页 TipTap JSON（不经 Markdown 中转，富节点完整保留，不复制 R2 对象与评论）。请求体可选 `{"include_subtree"?: false, "title"?: "原标题 副本", "space_id"?: 1, "parent_id"?: null, "index"?: 0}`；返回 201 及新根页元数据（`version_no: 1`）、`url`、`copied_count`。
 
 #### POST /api/write/files
 

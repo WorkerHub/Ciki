@@ -341,6 +341,262 @@ export function buildOpenApiSpec(version: string): Record<string, unknown> {
             has_more: { type: "boolean", description: "是否还有下一页" }
           }
         },
+        VersionItemDto: {
+          type: "object",
+          required: [
+            "version_no",
+            "title",
+            "editor_id",
+            "editor_name",
+            "via_client_name",
+            "created_at"
+          ],
+          properties: {
+            version_no: { type: "integer", description: "页内版本号" },
+            title: { type: "string", description: "该版本标题" },
+            editor_id: { type: "integer", description: "操作者用户 ID" },
+            editor_name: { type: "string", description: "操作者用户名" },
+            via_client_name: {
+              type: ["string", "null"],
+              description: "经 MCP 客户端写入时的客户端名"
+            },
+            created_at: {
+              type: "string",
+              format: "date-time",
+              description: "版本创建时间"
+            },
+            markdown: {
+              type: ["string", "null"],
+              description:
+                "版本正文 Markdown（仅 include_content=1 且 format!=json）"
+            },
+            content_json: {
+              type: ["string", "null"],
+              description:
+                "版本正文 TipTap JSON 字符串（仅 include_content=1 且 format=json）"
+            }
+          }
+        },
+        ReadVersionsResponse: {
+          type: "object",
+          required: ["versions", "limit", "offset", "has_more"],
+          properties: {
+            versions: {
+              type: "array",
+              items: { $ref: "#/components/schemas/VersionItemDto" }
+            },
+            limit: { type: "integer" },
+            offset: { type: "integer" },
+            has_more: { type: "boolean" }
+          }
+        },
+        TrashItemDto: {
+          type: "object",
+          required: [
+            "id",
+            "title",
+            "space_id",
+            "parent_id",
+            "deleted_at",
+            "deleted_by",
+            "deleted_by_name",
+            "child_count"
+          ],
+          properties: {
+            id: { type: "integer" },
+            title: { type: "string" },
+            space_id: { type: "integer" },
+            parent_id: { type: ["integer", "null"] },
+            deleted_at: { type: "string", format: "date-time" },
+            deleted_by: { type: ["integer", "null"] },
+            deleted_by_name: { type: ["string", "null"] },
+            child_count: { type: "integer" }
+          }
+        },
+        ReadTrashResponse: {
+          type: "object",
+          required: ["pages", "limit", "offset", "has_more"],
+          properties: {
+            pages: {
+              type: "array",
+              items: { $ref: "#/components/schemas/TrashItemDto" }
+            },
+            limit: { type: "integer" },
+            offset: { type: "integer" },
+            has_more: { type: "boolean" }
+          }
+        },
+        ChangeEventDto: {
+          type: "object",
+          required: [
+            "id",
+            "page_id",
+            "space_id",
+            "event_type",
+            "version_no",
+            "updated_at",
+            "actor_id",
+            "actor_name",
+            "via_client_name"
+          ],
+          properties: {
+            id: { type: "integer", description: "单调自增事件 ID" },
+            page_id: { type: "integer" },
+            space_id: { type: "integer" },
+            event_type: {
+              type: "string",
+              enum: ["created", "updated", "moved", "deleted", "restored"]
+            },
+            version_no: { type: ["integer", "null"] },
+            updated_at: { type: "string", format: "date-time" },
+            actor_id: { type: "integer" },
+            actor_name: { type: "string" },
+            via_client_name: { type: ["string", "null"] }
+          }
+        },
+        ReadChangesResponse: {
+          type: "object",
+          required: ["events", "next_cursor", "limit", "offset", "has_more"],
+          properties: {
+            events: {
+              type: "array",
+              items: { $ref: "#/components/schemas/ChangeEventDto" }
+            },
+            next_cursor: {
+              type: ["string", "null"],
+              description: "用于下一页续查的单调游标"
+            },
+            limit: { type: "integer" },
+            offset: { type: "integer" },
+            has_more: { type: "boolean" }
+          }
+        },
+        OptimisticLockRequest: {
+          type: "object",
+          properties: {
+            expected_version_no: {
+              type: "integer",
+              minimum: 1,
+              description: "可选乐观锁期望版本号"
+            },
+            expected_updated_at: {
+              type: "string",
+              format: "date-time",
+              description: "可选乐观锁期望更新时间"
+            }
+          }
+        },
+        RestoreVersionResponse: {
+          type: "object",
+          required: [
+            "id",
+            "space_id",
+            "parent_id",
+            "sort_order",
+            "title",
+            "version_no",
+            "updated_at",
+            "url",
+            "deleted"
+          ],
+          properties: {
+            id: { type: "integer" },
+            space_id: { type: "integer" },
+            parent_id: { type: ["integer", "null"] },
+            sort_order: { type: "integer" },
+            title: { type: "string" },
+            version_no: { type: "integer" },
+            updated_at: { type: "string", format: "date-time" },
+            url: { type: "string" },
+            deleted: { type: "boolean" }
+          }
+        },
+        RestorePageResponse: {
+          type: "object",
+          required: [
+            "success",
+            "id",
+            "space_id",
+            "parent_id",
+            "sort_order",
+            "restored_count",
+            "restored_to_root",
+            "updated_at",
+            "url"
+          ],
+          properties: {
+            success: { type: "boolean", enum: [true] },
+            id: { type: "integer" },
+            space_id: { type: "integer" },
+            parent_id: { type: ["integer", "null"] },
+            sort_order: { type: "integer" },
+            restored_count: { type: "integer" },
+            restored_to_root: { type: "boolean" },
+            updated_at: { type: "string", format: "date-time" },
+            url: { type: "string" }
+          }
+        },
+        PermanentDeleteResponse: {
+          type: "object",
+          required: ["success", "id", "deleted_count"],
+          properties: {
+            success: { type: "boolean", enum: [true] },
+            id: { type: "integer" },
+            deleted_count: { type: "integer" }
+          }
+        },
+        DuplicatePageRequest: {
+          type: "object",
+          properties: {
+            include_subtree: {
+              type: "boolean",
+              default: false,
+              description: "是否递归复制整棵未删子树"
+            },
+            title: {
+              type: "string",
+              description: "可选副本标题（缺省为原标题 + ' 副本'）"
+            },
+            space_id: {
+              type: "integer",
+              description: "目标空间 ID（缺省为源页所在空间）"
+            },
+            parent_id: {
+              type: ["integer", "null"],
+              description: "目标父页 ID（同空间缺省沿用源父页，跨空间缺省根级）"
+            },
+            index: {
+              type: "integer",
+              minimum: 0,
+              description: "目标同级序号（缺省为源页下一位或末尾）"
+            }
+          }
+        },
+        DuplicatePageResponse: {
+          type: "object",
+          required: [
+            "id",
+            "space_id",
+            "parent_id",
+            "sort_order",
+            "title",
+            "version_no",
+            "updated_at",
+            "url",
+            "copied_count"
+          ],
+          properties: {
+            id: { type: "integer" },
+            space_id: { type: "integer" },
+            parent_id: { type: ["integer", "null"] },
+            sort_order: { type: "integer" },
+            title: { type: "string" },
+            version_no: { type: "integer" },
+            updated_at: { type: "string", format: "date-time" },
+            url: { type: "string" },
+            copied_count: { type: "integer" }
+          }
+        },
         PageMetaResponse: {
           type: "object",
           required: [
@@ -1003,6 +1259,216 @@ export function buildOpenApiSpec(version: string): Record<string, unknown> {
           }
         }
       },
+      "/api/read/trash": {
+        get: {
+          summary: "获取回收站列表",
+          description:
+            "分页列出令牌可见空间内的已软删除页面子树根（含删除者与子页数量），支持 space_id 过滤。",
+          security: [{ ReadTokenAuth: [] }, { WriteTokenAuth: [] }],
+          parameters: [
+            {
+              name: "space_id",
+              in: "query",
+              required: false,
+              schema: { type: "integer" },
+              description: "可选空间 ID 过滤"
+            },
+            {
+              name: "limit",
+              in: "query",
+              required: false,
+              schema: { type: "integer", minimum: 1, maximum: 50, default: 20 }
+            },
+            {
+              name: "offset",
+              in: "query",
+              required: false,
+              schema: { type: "integer", minimum: 0, default: 0 }
+            }
+          ],
+          responses: {
+            "200": {
+              description:
+                "回收站子树根分页列表（响应头带 X-Has-More / X-Limit / X-Offset）",
+              content: {
+                "application/json": {
+                  schema: { $ref: "#/components/schemas/ReadTrashResponse" }
+                }
+              }
+            },
+            "400": {
+              description: "参数不合法",
+              content: {
+                "application/json": {
+                  schema: { $ref: "#/components/schemas/ErrorResponse" }
+                }
+              }
+            },
+            "401": {
+              description: "未携带合法令牌",
+              content: {
+                "application/json": {
+                  schema: { $ref: "#/components/schemas/ErrorResponse" }
+                }
+              }
+            }
+          }
+        }
+      },
+      "/api/read/changes": {
+        get: {
+          summary: "获取页面变更通知流",
+          description:
+            "按时间升序分页返回 since 之后操作身份可见范围内的页面变更事件（created/updated/moved/deleted/restored）。保留期 30 天，超期返回 410 RETENTION_EXCEEDED；使用 next_cursor 翻页不重不漏。",
+          security: [{ ReadTokenAuth: [] }, { WriteTokenAuth: [] }],
+          parameters: [
+            {
+              name: "since",
+              in: "query",
+              required: false,
+              schema: { type: "string", format: "date-time" },
+              description:
+                "ISO 8601 起始时间（未传 cursor 时必填，须在 30 天保留期内）"
+            },
+            {
+              name: "cursor",
+              in: "query",
+              required: false,
+              schema: { type: "string" },
+              description: "上一页返回的 next_cursor 单调游标"
+            },
+            {
+              name: "space_id",
+              in: "query",
+              required: false,
+              schema: { type: "integer" },
+              description: "可选空间 ID 过滤"
+            },
+            {
+              name: "limit",
+              in: "query",
+              required: false,
+              schema: { type: "integer", minimum: 1, maximum: 50, default: 20 }
+            },
+            {
+              name: "offset",
+              in: "query",
+              required: false,
+              schema: { type: "integer", minimum: 0, default: 0 }
+            }
+          ],
+          responses: {
+            "200": {
+              description:
+                "变更事件列表（响应头带 X-Has-More / X-Limit / X-Offset）",
+              content: {
+                "application/json": {
+                  schema: { $ref: "#/components/schemas/ReadChangesResponse" }
+                }
+              }
+            },
+            "400": {
+              description: "参数不合法或游标无效",
+              content: {
+                "application/json": {
+                  schema: { $ref: "#/components/schemas/ErrorResponse" }
+                }
+              }
+            },
+            "401": {
+              description: "未携带合法令牌",
+              content: {
+                "application/json": {
+                  schema: { $ref: "#/components/schemas/ErrorResponse" }
+                }
+              }
+            },
+            "410": {
+              description: "since 超出 30 天保留期（RETENTION_EXCEEDED）",
+              content: {
+                "application/json": {
+                  schema: { $ref: "#/components/schemas/ErrorResponse" }
+                }
+              }
+            }
+          }
+        }
+      },
+      "/api/read/pages/{id}/versions": {
+        get: {
+          summary: "获取页面版本历史",
+          description:
+            "分页列出页面历史版本（含已软删除页面）。默认不带正文，?include_content=1 返回正文（默认 Markdown，?format=json 切 TipTap JSON）。",
+          security: [{ ReadTokenAuth: [] }, { WriteTokenAuth: [] }],
+          parameters: [
+            {
+              name: "id",
+              in: "path",
+              required: true,
+              schema: { type: "integer" }
+            },
+            {
+              name: "include_content",
+              in: "query",
+              required: false,
+              schema: { type: "string", enum: ["1", "true"] }
+            },
+            {
+              name: "format",
+              in: "query",
+              required: false,
+              schema: { type: "string", enum: ["markdown", "json"] }
+            },
+            {
+              name: "limit",
+              in: "query",
+              required: false,
+              schema: { type: "integer", minimum: 1, maximum: 50, default: 20 }
+            },
+            {
+              name: "offset",
+              in: "query",
+              required: false,
+              schema: { type: "integer", minimum: 0, default: 0 }
+            }
+          ],
+          responses: {
+            "200": {
+              description:
+                "版本分页列表（响应头带 X-Has-More / X-Limit / X-Offset）",
+              content: {
+                "application/json": {
+                  schema: { $ref: "#/components/schemas/ReadVersionsResponse" }
+                }
+              }
+            },
+            "400": {
+              description: "参数不合法",
+              content: {
+                "application/json": {
+                  schema: { $ref: "#/components/schemas/ErrorResponse" }
+                }
+              }
+            },
+            "401": {
+              description: "未携带合法令牌",
+              content: {
+                "application/json": {
+                  schema: { $ref: "#/components/schemas/ErrorResponse" }
+                }
+              }
+            },
+            "404": {
+              description: "页面不存在或无权访问",
+              content: {
+                "application/json": {
+                  schema: { $ref: "#/components/schemas/ErrorResponse" }
+                }
+              }
+            }
+          }
+        }
+      },
       "/api/read/pages/{id}/comments": {
         get: {
           summary: "获取页面评论列表",
@@ -1577,6 +2043,259 @@ export function buildOpenApiSpec(version: string): Record<string, unknown> {
             "409": {
               description:
                 "结构冲突（PARENT_DELETED、SPACE_MISMATCH、PAGE_MOVE_CYCLE 或 VERSION_CONFLICT）",
+              content: {
+                "application/json": {
+                  schema: { $ref: "#/components/schemas/ErrorResponse" }
+                }
+              }
+            }
+          }
+        }
+      },
+      "/api/write/pages/{id}/versions/{version_no}/restore": {
+        post: {
+          summary: "恢复页面到指定历史版本",
+          description:
+            "把页面恢复到指定 version_no，生成一条新版本记录（不回滚 version_no 计数）。支持乐观锁；已软删页面恢复版本时不自动取消软删。",
+          security: [{ WriteTokenAuth: [] }],
+          parameters: [
+            {
+              name: "id",
+              in: "path",
+              required: true,
+              schema: { type: "integer" }
+            },
+            {
+              name: "version_no",
+              in: "path",
+              required: true,
+              schema: { type: "integer" }
+            }
+          ],
+          requestBody: {
+            required: false,
+            content: {
+              "application/json": {
+                schema: { $ref: "#/components/schemas/OptimisticLockRequest" }
+              }
+            }
+          },
+          responses: {
+            "200": {
+              description: "恢复成功，返回新版本元信息与页面 URL",
+              content: {
+                "application/json": {
+                  schema: {
+                    $ref: "#/components/schemas/RestoreVersionResponse"
+                  }
+                }
+              }
+            },
+            "400": {
+              description: "参数不合法",
+              content: {
+                "application/json": {
+                  schema: { $ref: "#/components/schemas/ErrorResponse" }
+                }
+              }
+            },
+            "401": {
+              description: "未携带合法写令牌",
+              content: {
+                "application/json": {
+                  schema: { $ref: "#/components/schemas/ErrorResponse" }
+                }
+              }
+            },
+            "404": {
+              description: "页面或版本不存在或无权写入",
+              content: {
+                "application/json": {
+                  schema: { $ref: "#/components/schemas/ErrorResponse" }
+                }
+              }
+            },
+            "409": {
+              description: "版本冲突（VERSION_CONFLICT）",
+              content: {
+                "application/json": {
+                  schema: { $ref: "#/components/schemas/ErrorResponse" }
+                }
+              }
+            }
+          }
+        }
+      },
+      "/api/write/pages/{id}/restore": {
+        post: {
+          summary: "从回收站恢复页面",
+          description:
+            "恢复已软删除页面及其整棵子树。原父页缺失或已删时自动恢复至原空间根级并返回 restored_to_root=true。",
+          security: [{ WriteTokenAuth: [] }],
+          parameters: [
+            {
+              name: "id",
+              in: "path",
+              required: true,
+              schema: { type: "integer" }
+            }
+          ],
+          requestBody: {
+            required: false,
+            content: {
+              "application/json": {
+                schema: { $ref: "#/components/schemas/OptimisticLockRequest" }
+              }
+            }
+          },
+          responses: {
+            "200": {
+              description: "恢复成功",
+              content: {
+                "application/json": {
+                  schema: { $ref: "#/components/schemas/RestorePageResponse" }
+                }
+              }
+            },
+            "401": {
+              description: "未携带合法写令牌",
+              content: {
+                "application/json": {
+                  schema: { $ref: "#/components/schemas/ErrorResponse" }
+                }
+              }
+            },
+            "404": {
+              description: "页面不存在或无权写入",
+              content: {
+                "application/json": {
+                  schema: { $ref: "#/components/schemas/ErrorResponse" }
+                }
+              }
+            },
+            "409": {
+              description:
+                "页面未在回收站（PAGE_NOT_DELETED）或版本冲突（VERSION_CONFLICT）",
+              content: {
+                "application/json": {
+                  schema: { $ref: "#/components/schemas/ErrorResponse" }
+                }
+              }
+            }
+          }
+        }
+      },
+      "/api/write/pages/{id}/permanent": {
+        delete: {
+          summary: "彻底删除回收站页面（不可逆）",
+          description:
+            "永久删除已软删除的页面及其整棵子树（连带清理版本与评论）。不可恢复；未软删页面调用返回 409 PAGE_NOT_DELETED。",
+          security: [{ WriteTokenAuth: [] }],
+          parameters: [
+            {
+              name: "id",
+              in: "path",
+              required: true,
+              schema: { type: "integer" }
+            }
+          ],
+          responses: {
+            "200": {
+              description: "彻底删除成功，返回删除页数",
+              content: {
+                "application/json": {
+                  schema: {
+                    $ref: "#/components/schemas/PermanentDeleteResponse"
+                  }
+                }
+              }
+            },
+            "401": {
+              description: "未携带合法写令牌",
+              content: {
+                "application/json": {
+                  schema: { $ref: "#/components/schemas/ErrorResponse" }
+                }
+              }
+            },
+            "404": {
+              description: "页面不存在或无权操作",
+              content: {
+                "application/json": {
+                  schema: { $ref: "#/components/schemas/ErrorResponse" }
+                }
+              }
+            },
+            "409": {
+              description:
+                "页面未在回收站（PAGE_NOT_DELETED）或版本冲突（VERSION_CONFLICT）",
+              content: {
+                "application/json": {
+                  schema: { $ref: "#/components/schemas/ErrorResponse" }
+                }
+              }
+            }
+          }
+        }
+      },
+      "/api/write/pages/{id}/duplicate": {
+        post: {
+          summary: "复制页面或子树",
+          description:
+            "直接复制源页 TipTap JSON（不经 Markdown 中转，富节点完整保留，不复制 R2 文件对象与评论）。支持 include_subtree 递归复制及跨空间复制。",
+          security: [{ WriteTokenAuth: [] }],
+          parameters: [
+            {
+              name: "id",
+              in: "path",
+              required: true,
+              schema: { type: "integer" }
+            }
+          ],
+          requestBody: {
+            required: false,
+            content: {
+              "application/json": {
+                schema: { $ref: "#/components/schemas/DuplicatePageRequest" }
+              }
+            }
+          },
+          responses: {
+            "201": {
+              description: "复制成功，返回新根页元数据与复制总数",
+              content: {
+                "application/json": {
+                  schema: { $ref: "#/components/schemas/DuplicatePageResponse" }
+                }
+              }
+            },
+            "400": {
+              description: "参数校验失败或超出子树复制上限",
+              content: {
+                "application/json": {
+                  schema: { $ref: "#/components/schemas/ErrorResponse" }
+                }
+              }
+            },
+            "401": {
+              description: "未携带合法写令牌",
+              content: {
+                "application/json": {
+                  schema: { $ref: "#/components/schemas/ErrorResponse" }
+                }
+              }
+            },
+            "404": {
+              description: "源页、目标空间或目标父页不存在或无权写入",
+              content: {
+                "application/json": {
+                  schema: { $ref: "#/components/schemas/ErrorResponse" }
+                }
+              }
+            },
+            "409": {
+              description:
+                "目标父页已删除（PARENT_DELETED）或空间不匹配（SPACE_MISMATCH）",
               content: {
                 "application/json": {
                   schema: { $ref: "#/components/schemas/ErrorResponse" }

@@ -45,6 +45,8 @@ import {
   oauthClientsTable,
   oauthMcpAuditTable,
   oauthTokensTable,
+  pageChangesTable,
+  pagesTable,
   passkeysTable,
   settingsTable,
   tableName,
@@ -626,6 +628,75 @@ const SCHEMA_V16: Migration = {
   isApplied: schemaV16Applied
 }
 
+export const PAGE_CHANGES_MIGRATION_NAME = "schema_v17"
+
+/**
+ * `schema_v17` —— 页面变更事件表 + 回收站删除者列（R12 / R15）：
+ * 1. 新建 `page_changes` 表与索引，承载全站页面变更流（30 天保留 + 单调自增游标）；
+ * 2. 为 `pages` 表追加可空 `deleted_by` 列，记录软删除操作者（存量行回退 `updated_by`）。
+ */
+async function schemaV17Apply(ctx: MigrationContext): Promise<void> {
+  const { db, prefix } = ctx
+  const changes = pageChangesTable(prefix)
+  const pages = pagesTable(prefix)
+
+  const statements: D1PreparedStatement[] = [
+    db.prepare(`CREATE TABLE IF NOT EXISTS ${changes} (
+  id              INTEGER PRIMARY KEY AUTOINCREMENT,
+  page_id         INTEGER NOT NULL,
+  space_id        INTEGER NOT NULL,
+  event_type      TEXT NOT NULL CHECK (event_type IN ('created', 'updated', 'moved', 'deleted', 'restored')),
+  version_no      INTEGER,
+  actor_id        INTEGER NOT NULL,
+  via_client_name TEXT,
+  created_at      TEXT NOT NULL
+)`),
+    db.prepare(
+      `CREATE INDEX IF NOT EXISTS ${indexName(prefix, "page_changes_created")} ON ${changes} (created_at, id)`
+    ),
+    db.prepare(
+      `CREATE INDEX IF NOT EXISTS ${indexName(prefix, "page_changes_space_created")} ON ${changes} (space_id, created_at, id)`
+    ),
+    db.prepare(
+      `CREATE INDEX IF NOT EXISTS ${indexName(prefix, "page_changes_page")} ON ${changes} (page_id, id)`
+    )
+  ]
+
+  const cols = await db
+    .prepare(`PRAGMA table_info(${pages})`)
+    .all<{ name: string }>()
+  if (!cols.results.some((c) => c.name === "deleted_by")) {
+    statements.push(
+      db.prepare(
+        `ALTER TABLE ${pages} ADD COLUMN deleted_by INTEGER DEFAULT NULL`
+      )
+    )
+  }
+
+  await db.batch(statements)
+}
+
+async function schemaV17Applied(ctx: MigrationContext): Promise<boolean> {
+  const { db, prefix, applied } = ctx
+  if (applied.has(PAGE_CHANGES_MIGRATION_NAME)) return true
+  const changes = pageChangesTable(prefix)
+  const pages = pagesTable(prefix)
+  if (!(await tableExists(db, changes)) || !(await tableExists(db, pages))) {
+    return false
+  }
+  const cols = await db
+    .prepare(`PRAGMA table_info(${pages})`)
+    .all<{ name: string }>()
+  return cols.results.some((c) => c.name === "deleted_by")
+}
+
+const SCHEMA_V17: Migration = {
+  name: PAGE_CHANGES_MIGRATION_NAME,
+  sql: "",
+  apply: schemaV17Apply,
+  isApplied: schemaV17Applied
+}
+
 export function getMigrations(
   prefix: string,
   language: Language = DEFAULT_LANGUAGE
@@ -657,6 +728,7 @@ export function getMigrations(
     { ...SCHEMA_V13, sql: schemaV13(prefix) },
     { ...SCHEMA_V14 },
     { ...SCHEMA_V15, sql: schemaV15(prefix) },
-    { ...SCHEMA_V16, sql: schemaV16(prefix) }
+    { ...SCHEMA_V16, sql: schemaV16(prefix) },
+    { ...SCHEMA_V17 }
   ]
 }

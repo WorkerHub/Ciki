@@ -3,7 +3,8 @@ import {
   pagesFtsTable,
   pagesTable,
   revisionsTable,
-  spacesTable
+  spacesTable,
+  usersTable
 } from "../../lib/tables"
 
 /**
@@ -28,6 +29,7 @@ export interface PageRow {
   created_at: string
   updated_at: string
   deleted_at: string | null
+  deleted_by?: number | null
 }
 
 /** 列表/树只用元数据，避免把每页的派生正文读进 D1 结果集。 */
@@ -48,6 +50,8 @@ export interface TrashRow {
   created_at: string
   updated_at: string
   deleted_at: string
+  deleted_by: number | null
+  deleted_by_name: string | null
   child_count: number
 }
 /** 恢复时重建 FTS 索引只需要这几个字段。 */
@@ -320,6 +324,42 @@ export function updatePageContent(
 }
 
 /**
+ * 允许更新已软删除页面的正文（R11：对已软删除页面恢复历史版本时不自动取消软删、不写 FTS）。
+ */
+export function updateDeletedPageContent(
+  db: D1Database,
+  prefix: string,
+  page: {
+    id: number
+    title: string
+    content_hash: string
+    content_html: string
+    content_text: string
+    content_md: string
+    updated_by: number
+    updated_at: string
+  }
+): D1PreparedStatement {
+  return db
+    .prepare(
+      `UPDATE ${pagesTable(prefix)}
+          SET title = ?, content_hash = ?, content_html = ?, content_text = ?,
+              content_md = ?, updated_by = ?, updated_at = ?
+        WHERE id = ? AND deleted_at IS NOT NULL`
+    )
+    .bind(
+      page.title,
+      page.content_hash,
+      page.content_html,
+      page.content_text,
+      page.content_md,
+      page.updated_by,
+      page.updated_at,
+      page.id
+    )
+}
+
+/**
  * 画布预览回填：CAS 条件更新 content_hash、content_html、content_md。
  * 零版本增长：不修改 versionNo、page_revisions、updated_by、updated_at、FTS。
  */
@@ -439,19 +479,20 @@ export async function listSubtreeDeletedRows(
   return rows.results
 }
 
-/** 软删整棵子树：一次 UPDATE 统一写同一个 deleted_at，再清 FTS。 */
+/** 软删整棵子树：一次 UPDATE 统一写同一个 deleted_at 与 deleted_by，再清 FTS。 */
 export function softDeleteSubtree(
   db: D1Database,
   prefix: string,
   rootId: number,
-  deletedAt: string
+  deletedAt: string,
+  deletedBy?: number | null
 ): D1PreparedStatement[] {
   return [
     db
       .prepare(
-        `${subtreeCte(prefix)} UPDATE ${pagesTable(prefix)} SET deleted_at = ?, updated_at = ? WHERE id IN (SELECT id FROM sub) AND deleted_at IS NULL`
+        `${subtreeCte(prefix)} UPDATE ${pagesTable(prefix)} SET deleted_at = ?, deleted_by = ?, updated_at = ? WHERE id IN (SELECT id FROM sub) AND deleted_at IS NULL`
       )
-      .bind(rootId, deletedAt, deletedAt),
+      .bind(rootId, deletedAt, deletedBy ?? null, deletedAt),
     db
       .prepare(
         `${subtreeCte(prefix)} DELETE FROM ${pagesFtsTable(prefix)} WHERE page_id IN (SELECT id FROM sub)`
@@ -471,7 +512,7 @@ export function restoreSubtree(
   return [
     db
       .prepare(
-        `${subtreeCte(prefix)} UPDATE ${pagesTable(prefix)} SET deleted_at = NULL, updated_at = ? WHERE id IN (SELECT id FROM sub) AND deleted_at = ?`
+        `${subtreeCte(prefix)} UPDATE ${pagesTable(prefix)} SET deleted_at = NULL, deleted_by = NULL, updated_at = ? WHERE id IN (SELECT id FROM sub) AND deleted_at = ?`
       )
       .bind(rootId, now, deletedAt)
   ]
@@ -520,6 +561,7 @@ export async function listTrashRoots(
 ): Promise<TrashRow[]> {
   const table = pagesTable(prefix)
   const spaces = spacesTable(prefix)
+  const users = usersTable(prefix)
 
   const runChunk = async (chunkIds?: number[]): Promise<TrashRow[]> => {
     const spaceFilter =
@@ -535,6 +577,8 @@ export async function listTrashRoots(
       p.created_at,
       p.updated_at,
       p.deleted_at,
+      COALESCE(p.deleted_by, p.updated_by) AS deleted_by,
+      u.username AS deleted_by_name,
       (
         WITH RECURSIVE sub(id, depth, path) AS (
           SELECT p.id, 0, ',' || p.id || ','
@@ -550,6 +594,7 @@ export async function listTrashRoots(
       ) AS child_count
     FROM ${table} p
     LEFT JOIN ${spaces} s ON s.id = p.space_id
+    LEFT JOIN ${users} u ON u.id = COALESCE(p.deleted_by, p.updated_by)
     WHERE p.deleted_at IS NOT NULL
       ${spaceFilter}
       AND (

@@ -19,6 +19,7 @@ import {
   updateSubtreeSpace,
   type PageRow
 } from "../db/queries/pages"
+import { insertPageChangeStatement } from "../db/queries/page-changes"
 import { resolveSpaceRole } from "./space-access"
 import type { Env } from "../types"
 
@@ -43,6 +44,8 @@ export interface PageMoveOptions {
   now: string
   /** 父页可见性判定：非成员看不见的父页按不存在处理，不泄露它属于哪个空间。 */
   actor: { userId: number; siteAdmin: boolean }
+  /** 若经 MCP 客户端触发，记录客户端名以便变更流审计。 */
+  viaClientName?: string | null
 }
 
 export async function applyPageMove(
@@ -149,6 +152,16 @@ export async function applyPageMove(
       return { ok: false, error: "page_move_cycle" }
     }
   }
+
+  // 确认无环后记一条 moved 变更事件（空间取移动后的目标空间）。
+  await insertPageChangeStatement(db, prefix, {
+    pageId: page.id,
+    spaceId: targetSpaceId,
+    eventType: "moved",
+    actorId: options.actor.userId,
+    viaClientName: options.viaClientName ?? null,
+    createdAt: now
+  }).run()
 
   return { ok: true }
 }

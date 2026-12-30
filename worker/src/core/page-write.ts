@@ -22,18 +22,25 @@ import {
   insertPage,
   maxSortOrder,
   permanentDeleteSubtree,
+  updateDeletedPageContent,
   updatePageContent,
   updatePageTitle,
   type PageRow
 } from "../db/queries/pages"
+import { insertPageChangeStatement } from "../db/queries/page-changes"
 import {
   insertRevision,
-  trimPageRevisionStatement
+  trimPageRevisionStatement,
+  type RevisionRow
 } from "../db/queries/revisions"
 import { hashContent, putContent, putContentHashed } from "./content-store"
 import { indexPageStatements } from "../lib/fts"
 import { pagesFtsTable } from "../lib/tables"
 import type { PageContent } from "../lib/page-input"
+import {
+  revisionContent,
+  type RevisionContentResult
+} from "../lib/revision-content"
 import type { Env } from "../types"
 import { readRetentionLimit } from "./revision-retention"
 
@@ -46,6 +53,8 @@ export interface PageWriteOptions {
    * 外部 API 写接口与 MCP 传 `true`，保证改名也能递增 `version_no` 与触发乐观锁）。
    */
   recordTitleOnlyRevision?: boolean
+  /** 若经 MCP 客户端触发，记录客户端名以便变更流审计。 */
+  viaClientName?: string | null
 }
 
 /**
@@ -115,6 +124,15 @@ export async function createPage(
         id,
         title: content.title,
         contentText: content.contentText
+      }),
+      insertPageChangeStatement(db, prefix, {
+        pageId: id,
+        spaceId,
+        eventType: "created",
+        versionNo: 1,
+        actorId: userId,
+        viaClientName: options.viaClientName ?? null,
+        createdAt: now
       })
     ])
   } catch (error) {
@@ -141,7 +159,12 @@ export async function renamePage(
   env: Env,
   prefix: string,
   existing: PageRow,
-  options: { title: string; userId: number; now: string }
+  options: {
+    title: string
+    userId: number
+    now: string
+    viaClientName?: string | null
+  }
 ): Promise<PageRow> {
   if (existing.title === options.title) return existing
   const db = env.DB
@@ -156,6 +179,14 @@ export async function renamePage(
       id: existing.id,
       title: options.title,
       contentText: existing.content_text
+    }),
+    insertPageChangeStatement(db, prefix, {
+      pageId: existing.id,
+      spaceId: existing.space_id,
+      eventType: "updated",
+      actorId: options.userId,
+      viaClientName: options.viaClientName ?? null,
+      createdAt: options.now
     })
   ])
   if (results[0]?.meta?.changes === 0) {
@@ -185,7 +216,12 @@ export async function renamePageWithRevision(
   env: Env,
   prefix: string,
   existing: PageRow,
-  options: { title: string; userId: number; now: string }
+  options: {
+    title: string
+    userId: number
+    now: string
+    viaClientName?: string | null
+  }
 ): Promise<{ page: PageRow; changed: boolean; notFound?: boolean }> {
   if (existing.title === options.title) {
     return { page: existing, changed: false }
@@ -209,6 +245,14 @@ export async function renamePageWithRevision(
       id: existing.id,
       title: options.title,
       contentText: existing.content_text
+    }),
+    insertPageChangeStatement(db, prefix, {
+      pageId: existing.id,
+      spaceId: existing.space_id,
+      eventType: "updated",
+      actorId: options.userId,
+      viaClientName: options.viaClientName ?? null,
+      createdAt: options.now
     })
   ]
   const limit = await readRetentionLimit(db, prefix)
@@ -259,7 +303,8 @@ export async function savePageContent(
       const renamed = await renamePageWithRevision(env, prefix, existing, {
         title: content.title,
         userId,
-        now
+        now,
+        viaClientName: options.viaClientName ?? null
       })
       return renamed.page
     }
@@ -267,7 +312,8 @@ export async function savePageContent(
     return renamePage(env, prefix, existing, {
       title: content.title,
       userId,
-      now
+      now,
+      viaClientName: options.viaClientName ?? null
     })
   }
 
@@ -296,6 +342,14 @@ export async function savePageContent(
       id: existing.id,
       title: content.title,
       contentText: content.contentText
+    }),
+    insertPageChangeStatement(db, prefix, {
+      pageId: existing.id,
+      spaceId: existing.space_id,
+      eventType: "updated",
+      actorId: userId,
+      viaClientName: options.viaClientName ?? null,
+      createdAt: now
     })
   ]
 
@@ -323,5 +377,106 @@ export async function savePageContent(
     content_md: content.contentMd,
     updated_by: userId,
     updated_at: now
+  }
+}
+
+export type RestoreVersionOutcome =
+  | { ok: true; page: PageRow }
+  | Extract<RevisionContentResult, { ok: false }>
+
+/**
+ * 恢复页面到指定历史版本（R11，REST `/api/write/pages/:id/versions/:version_no/restore`
+ * 与 MCP `restore_version` 共用）：
+ * - 始终追加一条新版本记录（不回滚 `version_no` 计数），复用内容对象哈希；
+ * - 若页面未软删，同步更新页面正文与 FTS 索引；
+ * - 若页面已软删，仅更新页面正文并追加版本，**不自动取消软删、不回填 FTS**。
+ */
+export async function restorePageVersion(
+  env: Env,
+  prefix: string,
+  existing: PageRow,
+  revision: RevisionRow,
+  options: { userId: number; now: string; viaClientName?: string | null }
+): Promise<RestoreVersionOutcome> {
+  const loaded = await revisionContent(env, revision)
+  if (!loaded.ok) return loaded
+
+  const content = loaded.value
+  const db = env.DB
+  const hash = await hashContent(content.contentJson)
+  await putContentHashed(env, hash, content.contentJson)
+
+  const isDeleted = existing.deleted_at !== null
+  const statements: D1PreparedStatement[] = [
+    isDeleted
+      ? updateDeletedPageContent(db, prefix, {
+          id: existing.id,
+          title: content.title,
+          content_hash: hash,
+          content_html: content.contentHtml,
+          content_text: content.contentText,
+          content_md: content.contentMd,
+          updated_by: options.userId,
+          updated_at: options.now
+        })
+      : updatePageContent(db, prefix, {
+          id: existing.id,
+          title: content.title,
+          content_hash: hash,
+          content_html: content.contentHtml,
+          content_text: content.contentText,
+          content_md: content.contentMd,
+          updated_by: options.userId,
+          updated_at: options.now
+        }),
+    insertRevision(db, prefix, {
+      page_id: existing.id,
+      title: content.title,
+      content_hash: hash,
+      editor_id: options.userId,
+      created_at: options.now
+    })
+  ]
+
+  if (!isDeleted) {
+    statements.push(
+      ...indexPageStatements(db, prefix, {
+        id: existing.id,
+        title: content.title,
+        contentText: content.contentText
+      })
+    )
+  }
+
+  statements.push(
+    insertPageChangeStatement(db, prefix, {
+      pageId: existing.id,
+      spaceId: existing.space_id,
+      eventType: "updated",
+      actorId: options.userId,
+      viaClientName: options.viaClientName ?? null,
+      createdAt: options.now
+    })
+  )
+
+  const limit = await readRetentionLimit(db, prefix)
+  if (limit !== null) {
+    statements.push(trimPageRevisionStatement(db, prefix, existing.id, limit))
+  }
+
+  await db.batch(statements)
+
+  return {
+    ok: true,
+    page: {
+      ...existing,
+      title: content.title,
+      content_hash: hash,
+      content_html: content.contentHtml,
+      content_text: content.contentText,
+      content_md: content.contentMd,
+      updated_by: options.userId,
+      updated_at: options.now
+    }
   }
 }

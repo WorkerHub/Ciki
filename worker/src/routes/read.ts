@@ -21,9 +21,21 @@
  */
 import { Hono } from "hono"
 import type { Context } from "hono"
-import { getPageRow } from "../db/queries/pages"
-import { findAuditClientsByCommentIds } from "../db/queries/oauth"
-import { latestVersionNo } from "../db/queries/revisions"
+import { getPageRow, listTrashRoots } from "../db/queries/pages"
+import {
+  decodeChangeCursor,
+  earliestSupportedSinceIso,
+  listPageChanges,
+  PAGE_CHANGES_RETENTION_DAYS
+} from "../db/queries/page-changes"
+import {
+  findAuditClientsByCommentIds,
+  findAuditClientsByRevisionIds
+} from "../db/queries/oauth"
+import {
+  latestVersionNo,
+  listRevisionsPaginated
+} from "../db/queries/revisions"
 import { findUserById } from "../db/queries/users"
 import { readContent } from "../core/content-store"
 import { resolveSpaceRole } from "../core/space-access"
@@ -36,6 +48,7 @@ import { makeSnippet, toMatchQuery } from "../lib/fts"
 import { parseId } from "../lib/http"
 import { inspectRichNodes } from "../lib/rich-nodes"
 import { toPlainText } from "../lib/sanitize"
+import { derivePageMarkdown } from "../lib/tiptap-markdown"
 import {
   apiTokensTable,
   commentsTable,
@@ -59,9 +72,11 @@ export const readRoutes = new Hono<HonoEnv>()
 // 整段只认令牌（只读令牌或读写令牌）：会话 Cookie 在这里无效（职责分离，见中间件注释）。
 readRoutes.use("*", readTokenMiddleware)
 
-/** 搜索默认上限（支持 `?limit=1..50` 与 `?offset=0..` 分页）。 */
+/** 搜索 / 版本 / 回收站 / 变更流通用分页口径（默认 20，上限 50）。 */
 export const READ_SEARCH_LIMIT = 20
 export const READ_SEARCH_MAX_LIMIT = 50
+export const READ_PAGE_DEFAULT_LIMIT = 20
+export const READ_PAGE_MAX_LIMIT = 50
 export const READ_COMMENTS_DEFAULT_LIMIT = 50
 export const READ_COMMENTS_MAX_LIMIT = 200
 
@@ -543,6 +558,253 @@ readRoutes.get("/pages/:id", async (c) => {
     })
   }
   return c.json({ ...base, markdown: row.content_md })
+})
+
+/**
+ * GET /api/read/trash：回收站列表（R12，分页、仅列子树根）。
+ *
+ * 仅返回操作身份可见空间内（成员空间 ∩ 令牌范围）的已软删页面子树根；
+ * 支持可选 `?space_id=` 过滤及 `?limit=1..50`（默认 20）/`?offset=0..` 分页，
+ * 响应头附带 `X-Has-More` / `X-Limit` / `X-Offset`。
+ */
+readRoutes.get("/trash", async (c) => {
+  const spaceParam = parseOptionalPositiveIntQuery(c, "space_id")
+  if (!spaceParam.ok) return spaceParam.response
+  const paging = parseOptionalLimitOffset(
+    c,
+    READ_PAGE_DEFAULT_LIMIT,
+    READ_PAGE_MAX_LIMIT
+  )
+  if (!paging.ok) return paging.response
+
+  const prefix = getTablePrefix(c.env)
+  const visibleSpaces = await listTokenVisibleSpaces(c.env.DB, prefix, {
+    userId: c.get("userId"),
+    isSiteAdmin: c.get("role") === "admin",
+    scope: c.get("tokenScope")
+  })
+  let spaceIds = visibleSpaces.map((s) => s.id)
+  if (spaceParam.value !== null) {
+    spaceIds = spaceIds.filter((id) => id === spaceParam.value)
+  }
+
+  c.header("X-Limit", String(paging.limit))
+  c.header("X-Offset", String(paging.offset))
+
+  if (spaceIds.length === 0) {
+    c.header("X-Has-More", "false")
+    return c.json({
+      pages: [],
+      limit: paging.limit,
+      offset: paging.offset,
+      has_more: false
+    })
+  }
+
+  const allRoots = await listTrashRoots(c.env.DB, prefix, spaceIds)
+  const slice = allRoots.slice(paging.offset, paging.offset + paging.limit)
+  const hasMore = paging.offset + paging.limit < allRoots.length
+  c.header("X-Has-More", hasMore ? "true" : "false")
+
+  return c.json({
+    pages: slice.map((row) => ({
+      id: row.id,
+      title: toPlainText(row.title),
+      space_id: row.space_id,
+      parent_id: row.parent_id,
+      deleted_at: row.deleted_at,
+      deleted_by: row.deleted_by,
+      deleted_by_name: row.deleted_by_name ?? null,
+      child_count: row.child_count ?? 0
+    })),
+    limit: paging.limit,
+    offset: paging.offset,
+    has_more: hasMore
+  })
+})
+
+/**
+ * GET /api/read/changes：页面变更通知流（R15）。
+ *
+ * - 必传 `since=<ISO8601>`（或续页传 `cursor`），返回该时间之后的可见空间变更事件；
+ * - 事件类型：`created` / `updated` / `moved` / `deleted` / `restored`；
+ * - 保留期 30 天：`since` 早于保留窗口起点时回 `410 RETENTION_EXCEEDED`；
+ * - 支持 `?space_id=` 过滤、`?limit=1..50`（默认 20）、`?offset=` 与单调游标 `?cursor=`，
+ *   响应体带 `next_cursor` 与 `has_more`，响应头带 `X-Has-More` / `X-Limit` / `X-Offset`。
+ */
+readRoutes.get("/changes", async (c) => {
+  const spaceParam = parseOptionalPositiveIntQuery(c, "space_id")
+  if (!spaceParam.ok) return spaceParam.response
+  const paging = parseOptionalLimitOffset(
+    c,
+    READ_PAGE_DEFAULT_LIMIT,
+    READ_PAGE_MAX_LIMIT
+  )
+  if (!paging.ok) return paging.response
+
+  const rawCursor = c.req.query("cursor")
+  let decodedCursor: ReturnType<typeof decodeChangeCursor> = null
+  if (rawCursor !== undefined && rawCursor.trim() !== "") {
+    decodedCursor = decodeChangeCursor(rawCursor)
+    if (!decodedCursor) {
+      return c.json({ error: "cursor is invalid", code: "INVALID_CURSOR" }, 400)
+    }
+  }
+
+  const rawSince = c.req.query("since")
+  let sinceIso: string
+  if (rawSince !== undefined && rawSince.trim() !== "") {
+    const ms = Date.parse(rawSince.trim())
+    if (Number.isNaN(ms)) {
+      return c.json({ error: "since must be a valid ISO 8601 timestamp" }, 400)
+    }
+    sinceIso = new Date(ms).toISOString()
+  } else if (decodedCursor) {
+    sinceIso = decodedCursor.createdAt
+  } else {
+    return c.json(
+      { error: "since query parameter is required (ISO 8601 timestamp)" },
+      400
+    )
+  }
+
+  const nowMs = Date.now()
+  const earliest = earliestSupportedSinceIso(nowMs)
+  if (Date.parse(sinceIso) < Date.parse(earliest)) {
+    return c.json(
+      {
+        error: `since is older than the ${PAGE_CHANGES_RETENTION_DAYS}-day retention window`,
+        code: "RETENTION_EXCEEDED",
+        retention_days: PAGE_CHANGES_RETENTION_DAYS,
+        earliest_supported_since: earliest
+      },
+      410
+    )
+  }
+
+  const prefix = getTablePrefix(c.env)
+  const result = await listPageChanges(c.env.DB, prefix, {
+    userId: c.get("userId"),
+    isSiteAdmin: c.get("role") === "admin",
+    tokenScope: c.get("tokenScope"),
+    tokenId: c.get("tokenId"),
+    spaceId: spaceParam.value,
+    sinceIso,
+    cursor: decodedCursor,
+    limit: paging.limit,
+    offset: paging.offset
+  })
+
+  c.header("X-Limit", String(paging.limit))
+  c.header("X-Offset", String(decodedCursor ? 0 : paging.offset))
+  c.header("X-Has-More", result.hasMore ? "true" : "false")
+
+  return c.json({
+    events: result.events.map((ev) => ({
+      id: ev.id,
+      page_id: ev.page_id,
+      space_id: ev.space_id,
+      event_type: ev.event_type,
+      version_no: ev.version_no,
+      updated_at: ev.created_at,
+      actor_id: ev.actor_id,
+      actor_name: ev.actor_name ?? "已注销用户",
+      via_client_name: ev.via_client_name ?? null
+    })),
+    next_cursor: result.nextCursor,
+    limit: paging.limit,
+    offset: decodedCursor ? 0 : paging.offset,
+    has_more: result.hasMore
+  })
+})
+
+/**
+ * GET /api/read/pages/:id/versions：页面版本列表（R11）。
+ *
+ * - 支持已软删除页面（供 R12 恢复前核对），无权限或页面不存在回 404；
+ * - 分页 `limit`（1–50 默认 20）/`offset`，响应头带 `X-Has-More` / `X-Limit` / `X-Offset`；
+ * - 默认不带正文；`?include_content=1` 时附带该版本正文（默认 `markdown`，`?format=json` 切 `content_json`）。
+ */
+readRoutes.get("/pages/:id/versions", async (c) => {
+  const paging = parseOptionalLimitOffset(
+    c,
+    READ_PAGE_DEFAULT_LIMIT,
+    READ_PAGE_MAX_LIMIT
+  )
+  if (!paging.ok) return paging.response
+
+  const format = c.req.query("format") ?? "markdown"
+  if (format !== "markdown" && format !== "json") {
+    return c.json({ error: "format must be 'markdown' or 'json'" }, 400)
+  }
+  const rawInclude = c.req.query("include_content")
+  const includeContent = rawInclude === "1" || rawInclude === "true"
+
+  const prefix = getTablePrefix(c.env)
+  const db = c.env.DB
+  const id = parseId(c.req.param("id"))
+  if (id === null) return c.json({ error: "Page not found" }, 404)
+  const row = await getPageRow(db, prefix, id)
+  if (!row) return c.json({ error: "Page not found" }, 404)
+  if (!tokenScopeAllows(c.get("tokenScope"), row.space_id)) {
+    return c.json({ error: "Page not found" }, 404)
+  }
+
+  const role = await resolveSpaceRole(
+    db,
+    prefix,
+    row.space_id,
+    c.get("userId"),
+    c.get("role") === "admin"
+  )
+  if (!role) return c.json({ error: "Page not found" }, 404)
+
+  const { rows, hasMore } = await listRevisionsPaginated(db, prefix, row.id, {
+    limit: paging.limit,
+    offset: paging.offset
+  })
+  const viaMap = await findAuditClientsByRevisionIds(
+    db,
+    prefix,
+    rows.map((rev) => rev.id)
+  )
+
+  const versions = await Promise.all(
+    rows.map(async (rev) => {
+      const viaClientName = viaMap.get(rev.id) ?? null
+      const base = {
+        version_no: rev.version_no,
+        title: toPlainText(rev.title),
+        editor_id: rev.editor_id,
+        editor_name: rev.editor_username ?? "已注销用户",
+        via_client_name: viaClientName,
+        created_at: rev.created_at
+      }
+      if (!includeContent) return base
+
+      const rawJson = await readContent(c.env, rev.content_hash).catch(
+        () => null
+      )
+      if (format === "json") {
+        return { ...base, content_json: rawJson }
+      }
+      return {
+        ...base,
+        markdown: rawJson !== null ? derivePageMarkdown(rawJson, "") : null
+      }
+    })
+  )
+
+  c.header("X-Limit", String(paging.limit))
+  c.header("X-Offset", String(paging.offset))
+  c.header("X-Has-More", hasMore ? "true" : "false")
+
+  return c.json({
+    versions,
+    limit: paging.limit,
+    offset: paging.offset,
+    has_more: hasMore
+  })
 })
 
 /**

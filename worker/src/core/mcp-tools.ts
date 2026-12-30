@@ -14,24 +14,37 @@
 import { createCommentNotifications } from "./comment-notifications"
 import { readContent } from "./content-store"
 import { scopeIncludesWrite } from "./oauth"
+import { duplicatePageSubtree } from "./page-duplicate"
 import { applyPageMove } from "./page-move"
+import { restoreTrashedSubtree, softDeletePageSubtree } from "./page-restore"
 import {
   createPage,
   renamePageWithRevision,
+  restorePageVersion,
   savePageContent
 } from "./page-write"
 import { canEditPages, resolveSpaceRole } from "./space-access"
 import { insertComment } from "../db/queries/comments"
 import {
   findAuditClientsByCommentIds,
+  findAuditClientsByRevisionIds,
   insertMcpAuditRecord,
   type OAuthActiveTokenIdentity
 } from "../db/queries/oauth"
 import {
   getPageRow,
-  softDeleteSubtree,
+  listSubtreeIds,
+  listTrashRoots,
+  permanentDeleteSubtree,
   type PageRow
 } from "../db/queries/pages"
+import {
+  decodeChangeCursor,
+  earliestSupportedSinceIso,
+  listPageChanges,
+  PAGE_CHANGES_RETENTION_DAYS
+} from "../db/queries/page-changes"
+import { getRevision, listRevisionsPaginated } from "../db/queries/revisions"
 import {
   findDefaultSpace,
   listAllSpaces,
@@ -203,6 +216,115 @@ const READ_TOOLS: McpToolDefinition[] = [
       required: ["page_id"],
       additionalProperties: false
     }
+  },
+  {
+    name: "list_versions",
+    description:
+      "List version history of a page (including soft-deleted pages for pre-restore inspection). Pass include_content=true to include each version's body (markdown by default, or json via format='json').",
+    inputSchema: {
+      type: "object",
+      properties: {
+        page_id: {
+          type: "integer",
+          minimum: 1,
+          description: "Page ID."
+        },
+        include_content: {
+          type: "boolean",
+          default: false,
+          description: "Include version content body when true."
+        },
+        format: {
+          type: "string",
+          enum: ["markdown", "json"],
+          default: "markdown",
+          description:
+            "Content format when include_content=true: 'markdown' (default) or 'json'."
+        },
+        limit: {
+          type: "integer",
+          minimum: 1,
+          maximum: 50,
+          default: 20,
+          description: "Page size (default 20, max 50)."
+        },
+        offset: {
+          type: "integer",
+          minimum: 0,
+          default: 0,
+          description: "Pagination offset (default 0)."
+        }
+      },
+      required: ["page_id"],
+      additionalProperties: false
+    }
+  },
+  {
+    name: "list_trash",
+    description:
+      "List soft-deleted page subtree roots in spaces visible to the active identity (paginated, optional space_id filter).",
+    inputSchema: {
+      type: "object",
+      properties: {
+        space_id: {
+          type: "integer",
+          minimum: 1,
+          description: "Optional space ID filter."
+        },
+        limit: {
+          type: "integer",
+          minimum: 1,
+          maximum: 50,
+          default: 20,
+          description: "Page size (default 20, max 50)."
+        },
+        offset: {
+          type: "integer",
+          minimum: 0,
+          default: 0,
+          description: "Pagination offset (default 0)."
+        }
+      },
+      additionalProperties: false
+    }
+  },
+  {
+    name: "list_changes",
+    description:
+      "List recent page change events (created, updated, moved, deleted, restored) visible to the active identity since an ISO 8601 timestamp (30-day retention window). Use next_cursor to paginate without duplicates or gaps.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        since: {
+          type: "string",
+          description:
+            "ISO 8601 start timestamp (required on first page; must be within 30 days)."
+        },
+        cursor: {
+          type: "string",
+          description: "Opaque monotonic cursor returned as next_cursor."
+        },
+        space_id: {
+          type: "integer",
+          minimum: 1,
+          description: "Optional space ID filter."
+        },
+        limit: {
+          type: "integer",
+          minimum: 1,
+          maximum: 50,
+          default: 20,
+          description: "Page size (default 20, max 50)."
+        },
+        offset: {
+          type: "integer",
+          minimum: 0,
+          default: 0,
+          description: "Pagination offset when cursor is not provided."
+        }
+      },
+      additionalProperties: false
+    }
   }
 ]
 
@@ -330,6 +452,70 @@ const WRITE_TOOLS: McpToolDefinition[] = [
         markdown: { type: "string", minLength: 1 }
       },
       required: ["page_id", "markdown"],
+      additionalProperties: false
+    }
+  },
+  {
+    name: "restore_version",
+    description:
+      "Restore a page to a historical version_no, creating a new revision without rolling back version numbers. Works on soft-deleted pages without un-deleting them. Supports expected_version_no / expected_updated_at optimistic locking.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        page_id: { type: "integer", minimum: 1 },
+        version_no: { type: "integer", minimum: 1 },
+        expected_version_no: { type: "integer", minimum: 1 },
+        expected_updated_at: { type: "string" }
+      },
+      required: ["page_id", "version_no"],
+      additionalProperties: false
+    }
+  },
+  {
+    name: "restore_page",
+    description:
+      "Restore a soft-deleted page and its subtree from the trash. If the original parent is missing or deleted, restores to the original space root and returns restored_to_root=true.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        page_id: { type: "integer", minimum: 1 },
+        expected_version_no: { type: "integer", minimum: 1 },
+        expected_updated_at: { type: "string" }
+      },
+      required: ["page_id"],
+      additionalProperties: false
+    }
+  },
+  {
+    name: "permanent_delete_page",
+    description:
+      "IRREVERSIBLE: Permanently delete a soft-deleted page and its entire subtree (including all revisions and comments). This action CANNOT BE UNDONE. Only valid for pages already in trash (returns PAGE_NOT_DELETED for active pages).",
+    inputSchema: {
+      type: "object",
+      properties: {
+        page_id: { type: "integer", minimum: 1 },
+        expected_version_no: { type: "integer", minimum: 1 },
+        expected_updated_at: { type: "string" }
+      },
+      required: ["page_id"],
+      additionalProperties: false
+    }
+  },
+  {
+    name: "duplicate_page",
+    description:
+      "Duplicate a page (and optionally its subtree) directly from TipTap JSON without Markdown conversion, preserving all rich nodes (excalidraw, htmlEmbed, merged tables). Creates new page IDs with independent version_no=1; comments are not copied.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        page_id: { type: "integer", minimum: 1 },
+        include_subtree: { type: "boolean", default: false },
+        title: { type: "string", minLength: 1 },
+        space_id: { type: "integer", minimum: 1 },
+        parent_id: { type: ["integer", "null"], minimum: 1 },
+        index: { type: "integer", minimum: 0 }
+      },
+      required: ["page_id"],
       additionalProperties: false
     }
   }
@@ -545,6 +731,40 @@ async function loadWritablePage(
 ): Promise<PageRow | null> {
   const page = await getPageRow(ctx.env.DB, ctx.prefix, pageId)
   if (!page || page.deleted_at) return null
+  const role = await resolveSpaceRole(
+    ctx.env.DB,
+    ctx.prefix,
+    page.space_id,
+    ctx.auth.identityUserId,
+    isSiteAdminIdentity(ctx.auth)
+  )
+  if (!canEditPages(role)) return null
+  return page
+}
+
+async function loadReadablePageIncludingDeleted(
+  ctx: McpToolContext,
+  pageId: number
+): Promise<PageRow | null> {
+  const page = await getPageRow(ctx.env.DB, ctx.prefix, pageId)
+  if (!page) return null
+  const role = await resolveSpaceRole(
+    ctx.env.DB,
+    ctx.prefix,
+    page.space_id,
+    ctx.auth.identityUserId,
+    isSiteAdminIdentity(ctx.auth)
+  )
+  if (!role) return null
+  return page
+}
+
+async function loadWritablePageIncludingDeleted(
+  ctx: McpToolContext,
+  pageId: number
+): Promise<PageRow | null> {
+  const page = await getPageRow(ctx.env.DB, ctx.prefix, pageId)
+  if (!page) return null
   const role = await resolveSpaceRole(
     ctx.env.DB,
     ctx.prefix,
@@ -925,7 +1145,8 @@ async function handleCreatePage(
     parentId,
     content: normalized.value,
     userId: ctx.auth.identityUserId,
-    now
+    now,
+    viaClientName: ctx.auth.clientName
   })
   const rev = await latestRevisionMeta(ctx.env.DB, ctx.prefix, created.id)
   await insertMcpAuditRecord(ctx.env.DB, ctx.prefix, {
@@ -996,7 +1217,8 @@ async function handleUpdatePage(
       {
         title: plainTitle,
         userId: ctx.auth.identityUserId,
-        now
+        now,
+        viaClientName: ctx.auth.clientName
       }
     )
     if (renamed.notFound) return NOT_FOUND_ERROR()
@@ -1072,7 +1294,8 @@ async function handleUpdatePage(
     content: normalized.value,
     userId: ctx.auth.identityUserId,
     now,
-    recordTitleOnlyRevision: true
+    recordTitleOnlyRevision: true,
+    viaClientName: ctx.auth.clientName
   })
   const rev = await latestRevisionMeta(ctx.env.DB, ctx.prefix, updated.id)
   await insertMcpAuditRecord(ctx.env.DB, ctx.prefix, {
@@ -1139,7 +1362,8 @@ async function handleAppendContent(
     content: normalized.value,
     userId: ctx.auth.identityUserId,
     now,
-    recordTitleOnlyRevision: true
+    recordTitleOnlyRevision: true,
+    viaClientName: ctx.auth.clientName
   })
   const rev = await latestRevisionMeta(ctx.env.DB, ctx.prefix, updated.id)
   await insertMcpAuditRecord(ctx.env.DB, ctx.prefix, {
@@ -1233,7 +1457,8 @@ async function handleMovePage(
     actor: {
       userId: ctx.auth.identityUserId,
       siteAdmin: isSiteAdminIdentity(ctx.auth)
-    }
+    },
+    viaClientName: ctx.auth.clientName
   })
   if (!outcome.ok) {
     if (
@@ -1289,9 +1514,11 @@ async function handleDeletePage(
   if (!precondition.ok) return precondition.result
 
   const now = new Date().toISOString()
-  await ctx.env.DB.batch(
-    softDeleteSubtree(ctx.env.DB, ctx.prefix, existing.id, now)
-  )
+  await softDeletePageSubtree(ctx.env.DB, ctx.prefix, existing, {
+    userId: ctx.auth.identityUserId,
+    now,
+    viaClientName: ctx.auth.clientName
+  })
 
   await insertMcpAuditRecord(ctx.env.DB, ctx.prefix, {
     ownerUserId: ctx.auth.ownerUserId,
@@ -1434,6 +1661,546 @@ async function handleCreateComment(
   })
 }
 
+async function handleListVersions(
+  ctx: McpToolContext,
+  args: Record<string, unknown>
+): Promise<McpToolResult> {
+  const pageId = parsePositiveInt(args.page_id)
+  if (pageId === null) {
+    return toolError("INVALID_ARGUMENT", "page_id must be a positive integer.")
+  }
+  const paging = parseLimitOffset(args, 20, 50)
+  if (!paging.ok) return paging.result
+
+  if (
+    args.include_content !== undefined &&
+    typeof args.include_content !== "boolean"
+  ) {
+    return toolError("INVALID_ARGUMENT", "include_content must be a boolean.")
+  }
+  const includeContent = Boolean(args.include_content)
+  const format = args.format === undefined ? "markdown" : args.format
+  if (format !== "markdown" && format !== "json") {
+    return toolError("INVALID_ARGUMENT", "format must be 'markdown' or 'json'.")
+  }
+
+  const page = await loadReadablePageIncludingDeleted(ctx, pageId)
+  if (!page) return NOT_FOUND_ERROR()
+
+  const { rows, hasMore } = await listRevisionsPaginated(
+    ctx.env.DB,
+    ctx.prefix,
+    page.id,
+    { limit: paging.limit, offset: paging.offset }
+  )
+  const viaMap = await findAuditClientsByRevisionIds(
+    ctx.env.DB,
+    ctx.prefix,
+    rows.map((rev) => rev.id)
+  )
+
+  const versions = await Promise.all(
+    rows.map(async (rev) => {
+      const baseName = rev.editor_username ?? "已注销用户"
+      const via = viaMap.get(rev.id) ?? null
+      const base = {
+        version_no: rev.version_no,
+        title: toPlainText(rev.title),
+        editor_id: rev.editor_id,
+        editor_name: via ? `${baseName} via ${via}` : baseName,
+        via_client_name: via,
+        created_at: rev.created_at
+      }
+      if (!includeContent) return base
+      const rawJson = await readContent(ctx.env, rev.content_hash).catch(
+        () => null
+      )
+      if (format === "json") {
+        let parsedJson: unknown = null
+        if (rawJson !== null) {
+          try {
+            parsedJson = JSON.parse(rawJson)
+          } catch {
+            parsedJson = null
+          }
+        }
+        return { ...base, content_json: parsedJson }
+      }
+      return {
+        ...base,
+        markdown: rawJson !== null ? derivePageMarkdown(rawJson, "") : null
+      }
+    })
+  )
+
+  return toolOk({
+    versions,
+    limit: paging.limit,
+    offset: paging.offset,
+    has_more: hasMore
+  })
+}
+
+async function handleRestoreVersion(
+  ctx: McpToolContext,
+  args: Record<string, unknown>
+): Promise<McpToolResult> {
+  const pageId = parsePositiveInt(args.page_id)
+  if (pageId === null) {
+    return toolError("INVALID_ARGUMENT", "page_id must be a positive integer.")
+  }
+  const versionNo = parsePositiveInt(args.version_no)
+  if (versionNo === null) {
+    return toolError(
+      "INVALID_ARGUMENT",
+      "version_no must be a positive integer."
+    )
+  }
+
+  const existing = await loadWritablePageIncludingDeleted(ctx, pageId)
+  if (!existing) return NOT_FOUND_ERROR()
+
+  const precondition = await checkConcurrencyPrecondition(ctx, existing, args)
+  if (!precondition.ok) return precondition.result
+
+  const revision = await getRevision(
+    ctx.env.DB,
+    ctx.prefix,
+    existing.id,
+    versionNo
+  )
+  if (!revision) {
+    return toolError("NOT_FOUND", `Revision ${versionNo} not found.`)
+  }
+
+  const now = new Date().toISOString()
+  const outcome = await restorePageVersion(
+    ctx.env,
+    ctx.prefix,
+    existing,
+    revision,
+    {
+      userId: ctx.auth.identityUserId,
+      now,
+      viaClientName: ctx.auth.clientName
+    }
+  )
+  if (!outcome.ok) {
+    if (outcome.kind === "unavailable") {
+      return toolError(
+        "CONTENT_MISSING",
+        "Revision content could not be loaded from storage."
+      )
+    }
+    return toolError(
+      "REVISION_UNRENDERABLE",
+      `Revision content cannot be rendered: ${outcome.error}`
+    )
+  }
+
+  const rev = await latestRevisionMeta(ctx.env.DB, ctx.prefix, outcome.page.id)
+  await insertMcpAuditRecord(ctx.env.DB, ctx.prefix, {
+    ownerUserId: ctx.auth.ownerUserId,
+    identityUserId: ctx.auth.identityUserId,
+    clientId: ctx.auth.clientId,
+    clientName: ctx.auth.clientName,
+    toolName: "restore_version",
+    pageId: outcome.page.id,
+    revisionId: rev.id,
+    createdAt: now
+  })
+
+  return toolOk({
+    ...formatPageObject(ctx.origin, outcome.page, rev.versionNo),
+    deleted: outcome.page.deleted_at !== null
+  })
+}
+
+async function handleListTrash(
+  ctx: McpToolContext,
+  args: Record<string, unknown>
+): Promise<McpToolResult> {
+  const paging = parseLimitOffset(args, 20, 50)
+  if (!paging.ok) return paging.result
+
+  let spaceId: number | null = null
+  if (args.space_id !== undefined) {
+    spaceId = parsePositiveInt(args.space_id)
+    if (spaceId === null) {
+      return toolError(
+        "INVALID_ARGUMENT",
+        "space_id must be a positive integer."
+      )
+    }
+  }
+
+  const visibleSpaces = isSiteAdminIdentity(ctx.auth)
+    ? await listAllSpaces(ctx.env.DB, ctx.prefix)
+    : await listSpacesForUser(ctx.env.DB, ctx.prefix, ctx.auth.identityUserId)
+
+  let spaceIds = visibleSpaces.map((s) => s.id)
+  if (spaceId !== null) {
+    spaceIds = spaceIds.filter((id) => id === spaceId)
+  }
+
+  if (spaceIds.length === 0) {
+    return toolOk({
+      pages: [],
+      limit: paging.limit,
+      offset: paging.offset,
+      has_more: false
+    })
+  }
+
+  const allRoots = await listTrashRoots(ctx.env.DB, ctx.prefix, spaceIds)
+  const slice = allRoots.slice(paging.offset, paging.offset + paging.limit)
+  const hasMore = paging.offset + paging.limit < allRoots.length
+
+  return toolOk({
+    pages: slice.map((row) => ({
+      id: row.id,
+      title: toPlainText(row.title),
+      space_id: row.space_id,
+      parent_id: row.parent_id,
+      deleted_at: row.deleted_at,
+      deleted_by: row.deleted_by,
+      deleted_by_name: row.deleted_by_name ?? null,
+      child_count: row.child_count ?? 0
+    })),
+    limit: paging.limit,
+    offset: paging.offset,
+    has_more: hasMore
+  })
+}
+
+async function handleRestorePage(
+  ctx: McpToolContext,
+  args: Record<string, unknown>
+): Promise<McpToolResult> {
+  const pageId = parsePositiveInt(args.page_id)
+  if (pageId === null) {
+    return toolError("INVALID_ARGUMENT", "page_id must be a positive integer.")
+  }
+
+  const existing = await loadWritablePageIncludingDeleted(ctx, pageId)
+  if (!existing) return NOT_FOUND_ERROR()
+  if (!existing.deleted_at) {
+    return toolError("PAGE_NOT_DELETED", "Page is not in trash.")
+  }
+
+  const precondition = await checkConcurrencyPrecondition(ctx, existing, args)
+  if (!precondition.ok) return precondition.result
+
+  const now = new Date().toISOString()
+  const outcome = await restoreTrashedSubtree(
+    ctx.env.DB,
+    ctx.prefix,
+    { ...existing, deleted_at: existing.deleted_at },
+    {
+      userId: ctx.auth.identityUserId,
+      now,
+      fallbackToRoot: true,
+      viaClientName: ctx.auth.clientName
+    }
+  )
+  if (!outcome.ok) {
+    return toolError("PARENT_DELETED", "Restore the parent page first.")
+  }
+
+  await insertMcpAuditRecord(ctx.env.DB, ctx.prefix, {
+    ownerUserId: ctx.auth.ownerUserId,
+    identityUserId: ctx.auth.identityUserId,
+    clientId: ctx.auth.clientId,
+    clientName: ctx.auth.clientName,
+    toolName: "restore_page",
+    pageId: outcome.page.id,
+    createdAt: now
+  })
+
+  const rev = await latestRevisionMeta(ctx.env.DB, ctx.prefix, outcome.page.id)
+  return toolOk({
+    ...formatPageObject(ctx.origin, outcome.page, rev.versionNo),
+    restored_count: outcome.restoredCount,
+    restored_to_root: outcome.restoredToRoot
+  })
+}
+
+async function handlePermanentDeletePage(
+  ctx: McpToolContext,
+  args: Record<string, unknown>
+): Promise<McpToolResult> {
+  const pageId = parsePositiveInt(args.page_id)
+  if (pageId === null) {
+    return toolError("INVALID_ARGUMENT", "page_id must be a positive integer.")
+  }
+
+  const existing = await loadWritablePageIncludingDeleted(ctx, pageId)
+  if (!existing) return NOT_FOUND_ERROR()
+  if (!existing.deleted_at) {
+    return toolError(
+      "PAGE_NOT_DELETED",
+      "Only soft-deleted pages in trash can be permanently deleted. Soft-delete the page with delete_page first."
+    )
+  }
+
+  const precondition = await checkConcurrencyPrecondition(ctx, existing, args)
+  if (!precondition.ok) return precondition.result
+
+  const subtreeIds = await listSubtreeIds(ctx.env.DB, ctx.prefix, existing.id)
+  const deletedCount = Math.max(1, subtreeIds.length)
+  await ctx.env.DB.batch(
+    permanentDeleteSubtree(ctx.env.DB, ctx.prefix, existing.id)
+  )
+
+  await insertMcpAuditRecord(ctx.env.DB, ctx.prefix, {
+    ownerUserId: ctx.auth.ownerUserId,
+    identityUserId: ctx.auth.identityUserId,
+    clientId: ctx.auth.clientId,
+    clientName: ctx.auth.clientName,
+    toolName: "permanent_delete_page",
+    pageId: existing.id,
+    createdAt: new Date().toISOString()
+  })
+
+  return toolOk({
+    id: existing.id,
+    deleted_count: deletedCount,
+    permanently_deleted: true
+  })
+}
+
+async function handleDuplicatePage(
+  ctx: McpToolContext,
+  args: Record<string, unknown>
+): Promise<McpToolResult> {
+  const pageId = parsePositiveInt(args.page_id)
+  if (pageId === null) {
+    return toolError("INVALID_ARGUMENT", "page_id must be a positive integer.")
+  }
+  if (
+    args.include_subtree !== undefined &&
+    typeof args.include_subtree !== "boolean"
+  ) {
+    return toolError("INVALID_ARGUMENT", "include_subtree must be a boolean.")
+  }
+  if (args.title !== undefined && typeof args.title !== "string") {
+    return toolError("INVALID_ARGUMENT", "title must be a string.")
+  }
+
+  const existing = await loadWritablePage(ctx, pageId)
+  if (!existing) return NOT_FOUND_ERROR()
+
+  let targetSpaceId = existing.space_id
+  if (args.space_id !== undefined) {
+    const parsedSpace = parsePositiveInt(args.space_id)
+    if (parsedSpace === null) {
+      return toolError(
+        "INVALID_ARGUMENT",
+        "space_id must be a positive integer."
+      )
+    }
+    targetSpaceId = parsedSpace
+  }
+
+  if (targetSpaceId !== existing.space_id) {
+    const targetRole = await resolveSpaceRole(
+      ctx.env.DB,
+      ctx.prefix,
+      targetSpaceId,
+      ctx.auth.identityUserId,
+      isSiteAdminIdentity(ctx.auth)
+    )
+    if (!canEditPages(targetRole)) return NOT_FOUND_ERROR()
+  }
+
+  let parentId: number | null =
+    targetSpaceId === existing.space_id ? existing.parent_id : null
+  if (args.parent_id !== undefined) {
+    if (args.parent_id === null) {
+      parentId = null
+    } else {
+      const parsedParent = parsePositiveInt(args.parent_id)
+      if (parsedParent === null) {
+        return toolError(
+          "INVALID_ARGUMENT",
+          "parent_id must be a positive integer or null."
+        )
+      }
+      parentId = parsedParent
+    }
+  }
+
+  let index: number | null = null
+  if (args.index !== undefined) {
+    const parsedIndex = parseNonNegInt(args.index)
+    if (parsedIndex === null) {
+      return toolError(
+        "INVALID_ARGUMENT",
+        "index must be a non-negative integer."
+      )
+    }
+    index = parsedIndex
+  }
+
+  const now = new Date().toISOString()
+  const outcome = await duplicatePageSubtree(ctx.env, ctx.prefix, existing, {
+    targetSpaceId,
+    parentId,
+    index,
+    title: args.title as string | undefined,
+    includeSubtree: Boolean(args.include_subtree),
+    userId: ctx.auth.identityUserId,
+    siteAdmin: isSiteAdminIdentity(ctx.auth),
+    now,
+    viaClientName: ctx.auth.clientName
+  })
+
+  if (!outcome.ok) {
+    switch (outcome.error) {
+      case "invalid_title":
+        return toolError("INVALID_ARGUMENT", "Title must be 1-255 characters.")
+      case "parent_not_found":
+      case "parent_not_visible":
+        return NOT_FOUND_ERROR()
+      case "parent_deleted":
+        return toolError("PARENT_DELETED", "Target parent page is deleted.")
+      case "parent_in_other_space":
+        return toolError(
+          "SPACE_MISMATCH",
+          "Target parent_id belongs to a different space."
+        )
+      case "subtree_too_large":
+        return toolError(
+          "SUBTREE_TOO_LARGE",
+          "Subtree exceeds maximum duplicate limit."
+        )
+      case "content_unavailable":
+        return toolError(
+          "CONTENT_MISSING",
+          "Page content could not be loaded from storage."
+        )
+    }
+  }
+
+  const rev = await latestRevisionMeta(ctx.env.DB, ctx.prefix, outcome.root.id)
+  await insertMcpAuditRecord(ctx.env.DB, ctx.prefix, {
+    ownerUserId: ctx.auth.ownerUserId,
+    identityUserId: ctx.auth.identityUserId,
+    clientId: ctx.auth.clientId,
+    clientName: ctx.auth.clientName,
+    toolName: "duplicate_page",
+    pageId: outcome.root.id,
+    revisionId: rev.id,
+    createdAt: now
+  })
+
+  return toolOk({
+    ...formatPageObject(ctx.origin, outcome.root, rev.versionNo),
+    copied_count: outcome.copiedCount
+  })
+}
+
+async function handleListChanges(
+  ctx: McpToolContext,
+  args: Record<string, unknown>
+): Promise<McpToolResult> {
+  const paging = parseLimitOffset(args, 20, 50)
+  if (!paging.ok) return paging.result
+
+  let spaceId: number | null = null
+  if (args.space_id !== undefined) {
+    spaceId = parsePositiveInt(args.space_id)
+    if (spaceId === null) {
+      return toolError(
+        "INVALID_ARGUMENT",
+        "space_id must be a positive integer."
+      )
+    }
+  }
+
+  let decodedCursor: ReturnType<typeof decodeChangeCursor> = null
+  if (args.cursor !== undefined) {
+    if (typeof args.cursor !== "string") {
+      return toolError("INVALID_CURSOR", "cursor must be a string.")
+    }
+    if (args.cursor.trim() !== "") {
+      decodedCursor = decodeChangeCursor(args.cursor)
+      if (!decodedCursor) {
+        return toolError("INVALID_CURSOR", "cursor is invalid.")
+      }
+    }
+  }
+
+  let sinceIso: string
+  if (args.since !== undefined) {
+    if (typeof args.since !== "string" || args.since.trim() === "") {
+      return toolError(
+        "INVALID_ARGUMENT",
+        "since must be a valid ISO 8601 timestamp."
+      )
+    }
+    const ms = Date.parse(args.since.trim())
+    if (Number.isNaN(ms)) {
+      return toolError(
+        "INVALID_ARGUMENT",
+        "since must be a valid ISO 8601 timestamp."
+      )
+    }
+    sinceIso = new Date(ms).toISOString()
+  } else if (decodedCursor) {
+    sinceIso = decodedCursor.createdAt
+  } else {
+    return toolError(
+      "INVALID_ARGUMENT",
+      "since is required (ISO 8601 timestamp) when cursor is omitted."
+    )
+  }
+
+  const earliest = earliestSupportedSinceIso(Date.now())
+  if (Date.parse(sinceIso) < Date.parse(earliest)) {
+    return toolError(
+      "RETENTION_EXCEEDED",
+      `since is older than the ${PAGE_CHANGES_RETENTION_DAYS}-day retention window.`,
+      {
+        retention_days: PAGE_CHANGES_RETENTION_DAYS,
+        earliest_supported_since: earliest
+      }
+    )
+  }
+
+  const result = await listPageChanges(ctx.env.DB, ctx.prefix, {
+    userId: ctx.auth.identityUserId,
+    isSiteAdmin: isSiteAdminIdentity(ctx.auth),
+    spaceId,
+    sinceIso,
+    cursor: decodedCursor,
+    limit: paging.limit,
+    offset: paging.offset
+  })
+
+  return toolOk({
+    events: result.events.map((ev) => {
+      const baseName = ev.actor_name ?? "已注销用户"
+      const via = ev.via_client_name ?? null
+      return {
+        id: ev.id,
+        page_id: ev.page_id,
+        space_id: ev.space_id,
+        event_type: ev.event_type,
+        version_no: ev.version_no,
+        updated_at: ev.created_at,
+        actor_id: ev.actor_id,
+        actor_name: via ? `${baseName} via ${via}` : baseName,
+        via_client_name: via
+      }
+    }),
+    next_cursor: result.nextCursor,
+    limit: paging.limit,
+    offset: decodedCursor ? 0 : paging.offset,
+    has_more: result.hasMore
+  })
+}
+
 // ── 分发入口 ─────────────────────────────────────────────────────────────────
 
 export async function callMcpTool(
@@ -1473,6 +2240,12 @@ export async function callMcpTool(
       return handleGetPage(ctx, args)
     case "list_comments":
       return handleListComments(ctx, args)
+    case "list_versions":
+      return handleListVersions(ctx, args)
+    case "list_trash":
+      return handleListTrash(ctx, args)
+    case "list_changes":
+      return handleListChanges(ctx, args)
     case "create_page":
       return handleCreatePage(ctx, args)
     case "update_page":
@@ -1485,6 +2258,14 @@ export async function callMcpTool(
       return handleDeletePage(ctx, args)
     case "create_comment":
       return handleCreateComment(ctx, args)
+    case "restore_version":
+      return handleRestoreVersion(ctx, args)
+    case "restore_page":
+      return handleRestorePage(ctx, args)
+    case "permanent_delete_page":
+      return handlePermanentDeletePage(ctx, args)
+    case "duplicate_page":
+      return handleDuplicatePage(ctx, args)
     default:
       return toolError(
         "UNKNOWN_TOOL",

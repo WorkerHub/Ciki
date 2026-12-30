@@ -156,6 +156,10 @@ function withoutEmailSettings(
     const { totp_name, ...rest } = row as Record<string, unknown>
     return rest
   })
+  next.pages = (next.pages ?? []).map((row) => {
+    const { deleted_by, ...rest } = row as Record<string, unknown>
+    return rest
+  })
   return next
 }
 
@@ -220,7 +224,7 @@ describe("最终形态存量库 → 单条 schema_v1：只动账本", () => {
     expect(result.migrations).toEqual(migrationList("applied"))
     expect(ledgerNames(context)).toEqual(SORTED_MIGRATION_NAMES)
 
-    // 坍缩不改任何基线结构；追加的 schema_v11/v15/v16 增加新表及索引。
+    // 坍缩不改任何基线结构；追加的 schema_v11/v15/v16/v17 增加新表及索引。
     const expectedTables = [
       ...beforeTables,
       tableName(PREFIX, "notifications"),
@@ -228,7 +232,8 @@ describe("最终形态存量库 → 单条 schema_v1：只动账本", () => {
       tableName(PREFIX, "oauth_clients"),
       tableName(PREFIX, "oauth_authorization_codes"),
       tableName(PREFIX, "oauth_tokens"),
-      tableName(PREFIX, "oauth_mcp_audit")
+      tableName(PREFIX, "oauth_mcp_audit"),
+      tableName(PREFIX, "page_changes")
     ].sort()
     const expectedIndexes = [
       ...beforeIndexes,
@@ -244,7 +249,10 @@ describe("最终形态存量库 → 单条 schema_v1：只动账本", () => {
       `idx_${PREFIX}oauth_tokens_identity`,
       `idx_${PREFIX}oauth_mcp_audit_revision`,
       `idx_${PREFIX}oauth_mcp_audit_comment`,
-      `idx_${PREFIX}oauth_mcp_audit_page`
+      `idx_${PREFIX}oauth_mcp_audit_page`,
+      `idx_${PREFIX}page_changes_created`,
+      `idx_${PREFIX}page_changes_space_created`,
+      `idx_${PREFIX}page_changes_page`
     ].sort()
     expect(tableNames(context).sort()).toEqual(expectedTables)
     expect(indexNames(context).sort()).toEqual(expectedIndexes)
@@ -381,7 +389,8 @@ describe("全新库与幂等", () => {
       "schema_v13",
       "schema_v14",
       "schema_v15",
-      "schema_v16"
+      "schema_v16",
+      "schema_v17"
     ])
 
     const tables = tableNames(context)
