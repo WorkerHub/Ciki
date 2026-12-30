@@ -103,5 +103,7 @@ export async function writeTokenMiddleware(c: Context<HonoEnv>, next: Next) {
   c.set("userId", identity.userId)
   c.set("role", identity.role)
   c.set("tokenScope", scope)
+  c.set("tokenId", identity.tokenId)
+  c.set("tokenKind", identity.kind)
   await next()
 }

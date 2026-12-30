@@ -41,6 +41,11 @@ export interface PageWriteOptions {
   content: PageContent
   userId: number
   now: string
+  /**
+   * 正文全等但标题变化时是否生成一条新版本记录（默认 `false`，保持站内保存口径；
+   * 外部 API 写接口与 MCP 传 `true`，保证改名也能递增 `version_no` 与触发乐观锁）。
+   */
+  recordTitleOnlyRevision?: boolean
 }
 
 /**
@@ -169,6 +174,67 @@ export async function renamePage(
 }
 
 /**
+ * 只改标题并生成一条版本记录（供 `/api/write/pages/:id` 与 MCP `update_page` 共用）：
+ * 不碰正文对象（富节点页面安全可用），但与正文修改一样递增 `version_no`、同步 FTS
+ * 并执行保留数修剪，确保改名可回滚且旧 `expected_version_no` 会触发并发冲突。
+ * 标题相同仍是空操作（不写库、不涨版本）。
+ *
+ * 若页面在并发下已被软删，返回 `notFound: true`。
+ */
+export async function renamePageWithRevision(
+  env: Env,
+  prefix: string,
+  existing: PageRow,
+  options: { title: string; userId: number; now: string }
+): Promise<{ page: PageRow; changed: boolean; notFound?: boolean }> {
+  if (existing.title === options.title) {
+    return { page: existing, changed: false }
+  }
+  const db = env.DB
+  const statements: D1PreparedStatement[] = [
+    updatePageTitle(db, prefix, {
+      id: existing.id,
+      title: options.title,
+      updated_by: options.userId,
+      updated_at: options.now
+    }),
+    insertRevision(db, prefix, {
+      page_id: existing.id,
+      title: options.title,
+      content_hash: existing.content_hash,
+      editor_id: options.userId,
+      created_at: options.now
+    }),
+    ...indexPageStatements(db, prefix, {
+      id: existing.id,
+      title: options.title,
+      contentText: existing.content_text
+    })
+  ]
+  const limit = await readRetentionLimit(db, prefix)
+  if (limit !== null) {
+    statements.push(trimPageRevisionStatement(db, prefix, existing.id, limit))
+  }
+  const results = await db.batch(statements)
+  if (results[0]?.meta?.changes === 0) {
+    await db
+      .prepare(`DELETE FROM ${pagesFtsTable(prefix)} WHERE page_id = ?`)
+      .bind(existing.id)
+      .run()
+    return { page: existing, changed: false, notFound: true }
+  }
+  return {
+    page: {
+      ...existing,
+      title: options.title,
+      updated_by: options.userId,
+      updated_at: options.now
+    },
+    changed: true
+  }
+}
+
+/**
  * 覆盖既有页面的内容（保存/回滚/导入更新共用）。
  *
  * 正文全等（哈希 + HTML + 纯文本）即不产新版本、不上传对象：
@@ -189,6 +255,14 @@ export async function savePageContent(
 
   if (bodyUnchanged(existing, content, hash)) {
     if (existing.title === content.title) return existing
+    if (options.recordTitleOnlyRevision) {
+      const renamed = await renamePageWithRevision(env, prefix, existing, {
+        title: content.title,
+        userId,
+        now
+      })
+      return renamed.page
+    }
     // 改名：不产新版本、不新增 R2 对象，只把标题当元数据改写（搜索索引跟着换标题）。
     return renamePage(env, prefix, existing, {
       title: content.title,

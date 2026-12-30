@@ -2365,6 +2365,32 @@ Confluence 插件用的入口：插件在设置页的「浏览器插件」卡里
 - 响应统一 JSON、UTF-8；**不加分页、不做版本协商**。字段是 snake_case（本文件 camelCase 通则的例外，见「一、通用约定」，接入方按此对接）。
 - 每次成功调用都刷新令牌的 `lastUsedAt`。
 
+#### GET /api/read/me
+
+令牌身份与权限自查（R10）：返回操作身份（含 Agent 归属）、令牌自身信息（`id`、`kind`、`name`、`space_ids`）及有效可见空间列表与各自有效角色（`admin` / `editor` / `viewer`）：
+
+```json
+{
+  "user": {
+    "id": 2,
+    "username": "muse",
+    "kind": "agent",
+    "role": "user",
+    "owner_user_id": 1,
+    "owner_username": "pama"
+  },
+  "token": {
+    "id": 5,
+    "kind": "write",
+    "name": "Muse Token",
+    "space_ids": null
+  },
+  "spaces": [
+    { "id": 1, "name": "默认空间", "slug": "space-1", "role": "editor" }
+  ]
+}
+```
+
 #### GET /api/read/spaces
 
 令牌的**有效可见空间**（主人可见空间 ∩ 范围），排序与站内空间列表一致：默认空间在前，其余按名称（大小写不敏感）再按创建时间。
@@ -2378,7 +2404,11 @@ Confluence 插件用的入口：插件在设置页的「浏览器插件」卡里
 
 #### GET /api/read/tree
 
-令牌有效可见空间内全部未删页面的扁平表（不分页、不建树；`parent_id` 给调用方自己拼层级），按「空间 → 同级顺序 → 创建时间」排序：
+令牌有效可见空间内全部未删页面的扁平表（不分页、不建树；`parent_id` 给调用方自己拼层级），按「空间 → 同级顺序 → 创建时间」排序。支持可选查询参数：
+
+- `space_id`：限定单空间（正整数）；
+- `parent_id`：仅返回该未删且可见父页下的全部后代子树（正整数）；
+- `updated_after`：仅返回 `updated_at` 晚于该 ISO 8601 时间的页面（增量拉取）。
 
 ```json
 [
@@ -2398,12 +2428,13 @@ Confluence 插件用的入口：插件在设置页的「浏览器插件」卡里
 
 #### GET /api/read/search?q=<词>
 
-全文搜索，与站内搜索（`GET /api/search`）同一支 FTS5 查询与 `bm25` 排序，上限固定 20 条：
+全文搜索，与站内搜索（`GET /api/search`）同一支 FTS5 查询与 `bm25` 排序，支持可选 `space_id` 过滤与 `limit`（1–50，默认 20）/ `offset`（≥0，默认 0）分页；响应头带 `X-Has-More`、`X-Limit`、`X-Offset`：
 
 ```json
 [
   {
     "id": 1,
+    "space_id": 1,
     "title": "团队知识库",
     "snippet": "…命中附近的纯文本片段…",
     "updated_at": "…"
@@ -2422,6 +2453,9 @@ Confluence 插件用的入口：插件在设置页的「浏览器插件」卡里
   "parent_id": null,
   "space_id": 1,
   "sort_order": 0,
+  "version_no": 1,
+  "markdown_writable": true,
+  "rich_node_types": [],
   "created_at": "…",
   "updated_at": "…",
   "markdown": "## 小节\n\n正文"
@@ -2429,10 +2463,36 @@ Confluence 插件用的入口：插件在设置页的「浏览器插件」卡里
 ```
 
 - `id` / `parent_id` 是整数（JSON number）。接入方若把 id 当字符串存，需要自己转。
-- `space_id` / `sort_order` 与 `tree` 同一口径（所属空间 id、同空间同父级内的稠密序号），`markdown` 与 `?format=json` 两种形态都带这两个字段。
+- `space_id` / `sort_order` 与 `tree` 同一口径；`version_no`、`markdown_writable`、`rich_node_types` 与 MCP `get_page` 同义，`markdown` 与 `?format=json` 两种形态均携带。
 - `markdown` 即 `pages.content_md`（不含标题行），D1 里现成就有（写路径保证非空）。
 - 带 `?format=json` 时改回真源：`{…, "content_json": "{\"type\":\"doc\",…}"}`（不再返回 `markdown`），正文从内容桶按 `pages.content_hash` 取回；`content_json` 的 snake_case 字段名与内容都是冻结契约的一部分，**不随内容上 R2 改变**。
 - 页面不存在或已软删 → 404 `{"error":"Page not found"}`；所属空间非令牌用户可见也同样 404（不泄露存在性）。
+
+#### GET /api/read/pages/:id/comments
+
+按时间升序分页返回指定页面的未删除评论（与 MCP `list_comments` 对齐）。支持 `?limit=1..200`（默认 50）与 `?offset=0..`；页面无权或不存在回 404：
+
+```json
+{
+  "comments": [
+    {
+      "id": 1,
+      "parent_id": null,
+      "author_id": 2,
+      "author_name": "alice",
+      "is_agent": false,
+      "owner_name": null,
+      "via_client_name": null,
+      "body_markdown": "…",
+      "created_at": "…",
+      "edited_at": null
+    }
+  ],
+  "limit": 50,
+  "offset": 0,
+  "has_more": false
+}
+```
 
 #### GET /api/read/files/:key
 
@@ -2485,15 +2545,15 @@ Confluence 插件用的入口：插件在设置页的「浏览器插件」卡里
 
 #### POST /api/write/spaces
 
-创建新空间（写接口新增，2026-11-28 定版）。
+创建新空间。
 
 - **鉴权**：只认 `Authorization: Bearer <kind = write 的接口令牌>`，且**仅限不限范围**（`spaceIds` 为 `null`）的 write 令牌；受限令牌回 403 `{"error":"Forbidden"}`；`kind = read` 的令牌、导入令牌与会话 Cookie 一律 401。
-- **请求体**：`{"title": "新空间名称", "description"?: "可选空间描述"}`：
-  - `title`（或 `name`）：必填，trim 后 1–64 字符且不含控制字符，非法回 400 `code:"INVALID_SPACE_NAME"`；
+- **请求体**：`{"name"?: "新空间名称", "title"?: "新空间名称", "slug"?: "custom-slug", "description"?: "可选空间描述"}`：
+  - `title` 或 `name`：必填其一，trim 后 1–64 字符且不含控制字符，非法回 400 `code:"INVALID_SPACE_NAME"`；
+  - `slug`：可选，1–48 位小写字母/数字/连字符（非法回 400 `code:"INVALID_SPACE_SLUG"`，冲突回 409 `code:"SPACE_SLUG_TAKEN"`）；省略时服务端自动派生并递增去重；
   - `description`：可选，最多 500 字符，超限回 400 `code:"INVALID_SPACE_DESCRIPTION"`。
-- **slug 规则**：服务端按现行唯一性规则自动派生（英文转连字符、中文回落 `space-<id>`、冲突递增后缀 `-2`、`-3`…），不接受调用方自定义。
 - **空间归属与成员**：新空间 `created_by` 记令牌主人，令牌主人自动成为该空间管理员（`role: "admin"`），与会话建空间口径完全一致。实现复用同一核心例程。
-- **响应**：201 `{"id": 2, "slug": "xin-kong-jian", "title": "新空间名称"}`。
+- **响应**：201 `{"id": 2, "slug": "xin-kong-jian", "title": "新空间名称", "name": "新空间名称"}`。
 - **限流**：计入原有 `write` 限流桶（600 次 / 5 分钟），认证失败计入 `write_auth_fail`（20 次 / 5 分钟）。
 
 #### POST /api/write/pages
@@ -2502,19 +2562,28 @@ Confluence 插件用的入口：插件在设置页的「浏览器插件」卡里
 
 - `space_id` 缺省落默认空间（默认空间不存在回 409 `code:"DEFAULT_SPACE_MISSING"`）；`parent_id` 缺省为根级，父页已软删回 409 `code:"PARENT_DELETED"`。
 - 新页排同级末尾（`sort_order` = 现行最大值 + 1）。
-- 201：`{"id": 1, "space_id": 1, "parent_id": null, "sort_order": 0, "title": "…", "updated_at": "…"}`。
+- 201：`{"id": 1, "space_id": 1, "parent_id": null, "sort_order": 0, "title": "…", "version_no": 1, "updated_at": "…"}`。
 
 #### PUT /api/write/pages/:id
 
-请求体 `{"title"?: "…", "content_json"?: "…"}`，至少给一个，否则 400。响应是更新后的元信息（与建页响应同形状）。
+请求体 `{"title"?: "…", "content_json"?: "…", "expected_version_no"?: 1, "expected_updated_at"?: "…"}`，`title` 与 `content_json` 至少给一个，否则 400。支持乐观锁（不匹配回 409 `code:"VERSION_CONFLICT"` 并带 `current_version_no`、`current_updated_at`）；纯改名同样写入版本记录并递增 `version_no`。响应是更新后的元信息（含最新 `version_no`）。
+
+#### POST /api/write/pages/:id/append
+
+请求体 `{"markdown"?: "…", "content_json"?: …, "expected_version_no"?: 1, "expected_updated_at"?: "…"}`，`markdown` 与 `content_json`（TipTap 块节点、节点数组或 `doc`）二选一；不触碰既有节点，含富节点页面亦可安全追加；响应是更新后的元信息（含最新 `version_no`）。
 
 #### POST /api/write/pages/:id/move
 
-请求体 `{"parent_id": 2 | null, "index": 0, "space_id"?: 1}`：`index` 是目标同级里的位置（0 起，同级稠密重排），语义与站内 move 完全一致；`space_id` 缺省为当前页所在空间，跨空间移动时用它指定目标空间，且源、目标空间都必须在范围内、对目标空间有编辑权。父页不存在或已软删回 409 `code:"PARENT_DELETED"`。成功回 `{"success":true}`。
+请求体 `{"parent_id": 2 | null, "index": 0, "space_id"?: 1, "expected_version_no"?: 1, "expected_updated_at"?: "…"}`：`index` 是目标同级里的位置（0 起，同级稠密重排），语义与站内 move 完全一致；`space_id` 缺省为当前页所在空间，跨空间移动时源、目标空间都必须在范围内且有编辑权（无权限返回 404 不泄露存在性）。父页不存在或已软删回 409 `code:"PARENT_DELETED"`。成功回 `{"success": true, "id": 1, "space_id": 1, "parent_id": 2, "sort_order": 0, "updated_at": "…"}`。
 
 #### DELETE /api/write/pages/:id
 
 软删（进回收站、可恢复），与站内删除完全同一语义（子树处理一致）。成功回 `{"success":true}`；页面不存在或已软删 404。
+
+#### POST /api/write/pages/batch-move 与 POST /api/write/pages/batch-delete
+
+- `POST /api/write/pages/batch-move`：请求体 `{"items": [{"id", "parent_id", "index", "space_id"?}]}`（1–100 项），按顺序逐项移动，部分失败不回滚已成功项，返回 `{"results": [{"id", "ok", "space_id"?, "parent_id"?, "sort_order"?, "updated_at"?, "status"?, "error"?, "code"?}]}`。
+- `POST /api/write/pages/batch-delete`：请求体 `{"ids": [1, 2]}`（1–100 项），按顺序逐项软删，部分失败不回滚已成功项，返回 `{"results": [{"id", "ok", "status"?, "error"?}]}`。
 
 #### POST /api/write/files
 

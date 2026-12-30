@@ -16,7 +16,9 @@
 import {
   listAllSpaces,
   listSpacesForUser,
-  type SpaceRow
+  type SpaceRole,
+  type SpaceRow,
+  type SpaceWithRoleRow
 } from "../db/queries/spaces"
 import { apiTokensTable, tokenSpaceScopesTable } from "../lib/tables"
 
@@ -204,6 +206,26 @@ export async function listTokenVisibleSpaces(
 ): Promise<SpaceRow[]> {
   const spaces = token.isSiteAdmin
     ? await listAllSpaces(db, prefix)
+    : await listSpacesForUser(db, prefix, token.userId)
+  if (token.scope === null) return spaces
+  const allowed = new Set(token.scope)
+  return spaces.filter((space) => allowed.has(space.id))
+}
+
+/**
+ * 令牌的有效可见空间（附带操作身份在各空间的有效角色）：
+ * 站点管理员在全部可见空间均为 `admin`，其余账号按空间成员表角色返回。
+ */
+export async function listTokenVisibleSpacesWithRole(
+  db: D1Database,
+  prefix: string,
+  token: { userId: number; isSiteAdmin: boolean; scope: TokenScope }
+): Promise<SpaceWithRoleRow[]> {
+  const spaces: SpaceWithRoleRow[] = token.isSiteAdmin
+    ? (await listAllSpaces(db, prefix)).map((space) => ({
+        ...space,
+        role: "admin" as SpaceRole
+      }))
     : await listSpacesForUser(db, prefix, token.userId)
   if (token.scope === null) return spaces
   const allowed = new Set(token.scope)

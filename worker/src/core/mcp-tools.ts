@@ -15,8 +15,11 @@ import { createCommentNotifications } from "./comment-notifications"
 import { readContent } from "./content-store"
 import { scopeIncludesWrite } from "./oauth"
 import { applyPageMove } from "./page-move"
-import { createPage, savePageContent } from "./page-write"
-import { readRetentionLimit } from "./revision-retention"
+import {
+  createPage,
+  renamePageWithRevision,
+  savePageContent
+} from "./page-write"
 import { canEditPages, resolveSpaceRole } from "./space-access"
 import { insertComment } from "../db/queries/comments"
 import {
@@ -27,20 +30,15 @@ import {
 import {
   getPageRow,
   softDeleteSubtree,
-  updatePageTitle,
   type PageRow
 } from "../db/queries/pages"
-import {
-  insertRevision,
-  trimPageRevisionStatement
-} from "../db/queries/revisions"
 import {
   findDefaultSpace,
   listAllSpaces,
   listSpacesForUser
 } from "../db/queries/spaces"
 import { normalizeCommentBody } from "../lib/comment-input"
-import { indexPageStatements, makeSnippet, toMatchQuery } from "../lib/fts"
+import { makeSnippet, toMatchQuery } from "../lib/fts"
 import {
   appendMarkdownToTiptapDoc,
   MarkdownConvertError,
@@ -991,66 +989,39 @@ async function handleUpdatePage(
     if (!plainTitle) {
       return toolError("INVALID_ARGUMENT", "Title must be 1-255 characters.")
     }
-    if (plainTitle === existing.title) {
+    const renamed = await renamePageWithRevision(
+      ctx.env,
+      ctx.prefix,
+      existing,
+      {
+        title: plainTitle,
+        userId: ctx.auth.identityUserId,
+        now
+      }
+    )
+    if (renamed.notFound) return NOT_FOUND_ERROR()
+    if (!renamed.changed) {
       return toolOk(
         formatPageObject(ctx.origin, existing, precondition.currentVersionNo)
       )
     }
 
-    const db = ctx.env.DB
-    const statements: D1PreparedStatement[] = [
-      updatePageTitle(db, ctx.prefix, {
-        id: existing.id,
-        title: plainTitle,
-        updated_by: ctx.auth.identityUserId,
-        updated_at: now
-      }),
-      insertRevision(db, ctx.prefix, {
-        page_id: existing.id,
-        title: plainTitle,
-        content_hash: existing.content_hash,
-        editor_id: ctx.auth.identityUserId,
-        created_at: now
-      }),
-      ...indexPageStatements(db, ctx.prefix, {
-        id: existing.id,
-        title: plainTitle,
-        contentText: existing.content_text
-      })
-    ]
-    const limit = await readRetentionLimit(db, ctx.prefix)
-    if (limit !== null) {
-      statements.push(
-        trimPageRevisionStatement(db, ctx.prefix, existing.id, limit)
-      )
-    }
-    const results = await db.batch(statements)
-    if (results[0]?.meta?.changes === 0) {
-      await db
-        .prepare(`DELETE FROM ${pagesFtsTable(ctx.prefix)} WHERE page_id = ?`)
-        .bind(existing.id)
-        .run()
-      return NOT_FOUND_ERROR()
-    }
-
-    const updated: PageRow = {
-      ...existing,
-      title: plainTitle,
-      updated_by: ctx.auth.identityUserId,
-      updated_at: now
-    }
-    const rev = await latestRevisionMeta(db, ctx.prefix, updated.id)
-    await insertMcpAuditRecord(db, ctx.prefix, {
+    const rev = await latestRevisionMeta(
+      ctx.env.DB,
+      ctx.prefix,
+      renamed.page.id
+    )
+    await insertMcpAuditRecord(ctx.env.DB, ctx.prefix, {
       ownerUserId: ctx.auth.ownerUserId,
       identityUserId: ctx.auth.identityUserId,
       clientId: ctx.auth.clientId,
       clientName: ctx.auth.clientName,
       toolName: "update_page",
-      pageId: updated.id,
+      pageId: renamed.page.id,
       revisionId: rev.id,
       createdAt: now
     })
-    return toolOk(formatPageObject(ctx.origin, updated, rev.versionNo))
+    return toolOk(formatPageObject(ctx.origin, renamed.page, rev.versionNo))
   }
 
   let nextContentJson: unknown
@@ -1100,7 +1071,8 @@ async function handleUpdatePage(
   const updated = await savePageContent(ctx.env, ctx.prefix, existing, {
     content: normalized.value,
     userId: ctx.auth.identityUserId,
-    now
+    now,
+    recordTitleOnlyRevision: true
   })
   const rev = await latestRevisionMeta(ctx.env.DB, ctx.prefix, updated.id)
   await insertMcpAuditRecord(ctx.env.DB, ctx.prefix, {
@@ -1166,7 +1138,8 @@ async function handleAppendContent(
   const updated = await savePageContent(ctx.env, ctx.prefix, existing, {
     content: normalized.value,
     userId: ctx.auth.identityUserId,
-    now
+    now,
+    recordTitleOnlyRevision: true
   })
   const rev = await latestRevisionMeta(ctx.env.DB, ctx.prefix, updated.id)
   await insertMcpAuditRecord(ctx.env.DB, ctx.prefix, {

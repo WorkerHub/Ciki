@@ -23,7 +23,8 @@ const META_KEYS = [
   "sort_order",
   "space_id",
   "title",
-  "updated_at"
+  "updated_at",
+  "version_no"
 ]
 
 type Context = Awaited<ReturnType<typeof initializedContext>>
@@ -34,6 +35,7 @@ interface PageMeta {
   parent_id: number | null
   sort_order: number
   title: string
+  version_no: number
   updated_at: string
 }
 
@@ -722,7 +724,7 @@ describe("写接口：改页", () => {
     expect(pageRow(context, page.id).content_text).toBe("新正文")
     expect(await revisions(env, admin, page.id)).toHaveLength(2)
 
-    // 只改标题：不读正文、不产版本，作者记为令牌主人。
+    // 只改标题：不碰正文，同时写入一条版本记录并递增 version_no，作者记为令牌主人。
     const titleOnly = await writeRequest(
       env,
       token,
@@ -733,10 +735,11 @@ describe("写接口：改页", () => {
     expect(titleOnly.status).toBe(200)
     const afterTitle = (await titleOnly.json()) as PageMeta
     expect(afterTitle.title).toBe("新标题")
+    expect(afterTitle.version_no).toBe(3)
     const rowAfterTitle = pageRow(context, page.id)
     expect(rowAfterTitle.updated_by).toBe(adminId)
     expect(rowAfterTitle.content_text).toBe("新正文")
-    expect(await revisions(env, admin, page.id)).toHaveLength(2)
+    expect(await revisions(env, admin, page.id)).toHaveLength(3)
     expect(await searchTitles(env, admin, "新标题")).toContain("新标题")
 
     // 两者同改：追加版本。
@@ -749,7 +752,7 @@ describe("写接口：改页", () => {
     )
     expect(both.status).toBe(200)
     expect(((await both.json()) as PageMeta).title).toBe("第三标题")
-    expect(await revisions(env, admin, page.id)).toHaveLength(3)
+    expect(await revisions(env, admin, page.id)).toHaveLength(4)
 
     // 完全无改动：不涨版本、updated_at 原样返回。
     const before = pageRow(context, page.id)
@@ -763,7 +766,7 @@ describe("写接口：改页", () => {
     expect(noop.status).toBe(200)
     const noopPage = (await noop.json()) as PageMeta
     expect(noopPage.updated_at).toBe(before.updated_at)
-    expect(await revisions(env, admin, page.id)).toHaveLength(3)
+    expect(await revisions(env, admin, page.id)).toHaveLength(4)
   })
 
   it("画布块：支持包含 excalidraw 节点的正文建页与更新", async () => {
@@ -939,7 +942,13 @@ describe("写接口：移动", () => {
       { parent_id: null, index: 0 }
     )
     expect(reorder.status).toBe(200)
-    expect(await reorder.json()).toEqual({ success: true })
+    expect(await reorder.json()).toMatchObject({
+      success: true,
+      id: c.id,
+      space_id: c.space_id,
+      parent_id: null,
+      sort_order: 0
+    })
     expect(pageRow(context, c.id).sort_order).toBe(0)
     expect(pageRow(context, a.id).sort_order).toBe(1)
     expect(pageRow(context, b.id).sort_order).toBe(2)
@@ -1599,9 +1608,11 @@ describe("写接口：建空间 POST /api/write/spaces", () => {
       id: number
       slug: string
       title: string
+      name: string
     }
-    expect(Object.keys(body).sort()).toEqual(["id", "slug", "title"])
+    expect(Object.keys(body).sort()).toEqual(["id", "name", "slug", "title"])
     expect(body.title).toBe("研发空间")
+    expect(body.name).toBe("研发空间")
     expect(body.slug).toBe(`space-${body.id}`)
 
     // 验证 DB 空间行归属
