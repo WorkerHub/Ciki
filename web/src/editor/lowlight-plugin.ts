@@ -39,7 +39,9 @@ export function getDecorations({
 
   findChildren(doc, (node) => node.type.name === name).forEach((block) => {
     let from = block.pos + 1
-    const language = block.node.attrs.language || defaultLanguage
+    const rawLanguage = block.node.attrs.language || defaultLanguage
+    const language =
+      typeof rawLanguage === "string" ? rawLanguage.toLowerCase().trim() : ""
 
     const nodes = language
       ? lowlight.registered(language)

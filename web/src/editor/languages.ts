@@ -7,6 +7,7 @@
 
 export const COMMON_LANGUAGES: { value: string; label: string }[] = [
   { value: "java", label: "Java" },
+  { value: "scala", label: "Scala" },
   { value: "sql", label: "SQL" },
   { value: "javascript", label: "JavaScript" },
   { value: "typescript", label: "TypeScript" },
@@ -44,7 +45,9 @@ export function languageLabel(
   language: string | null | undefined
 ): string | null {
   if (!language) return null
+  const normalized = language.toLowerCase().trim()
   return (
-    COMMON_LANGUAGES.find((item) => item.value === language)?.label ?? language
+    COMMON_LANGUAGES.find((item) => item.value === normalized)?.label ??
+    language
   )
 }
