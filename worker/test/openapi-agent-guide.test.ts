@@ -132,6 +132,7 @@ describe("实例自述接口与端点测试", () => {
             .replace(/:key\{\.\+\}/g, "{key}")
             .replace(/:id/g, "{id}")
             .replace(/:commentId/g, "{commentId}")
+            .replace(/:version_no/g, "{version_no}")
           // Hono 中子路由挂载若是 "/" 时规范化去掉尾部斜杠
           if (path.length > 1 && path.endsWith("/")) {
             path = path.slice(0, -1)

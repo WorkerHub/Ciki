@@ -121,3 +121,7 @@ export const oauthTokensTable = (prefix: string) =>
 /** MCP 写操作审计表：承载版本历史 / 评论区 `via 客户端名` 展示与安全审计（MCP 规格 §5 / §9）。 */
 export const oauthMcpAuditTable = (prefix: string) =>
   tableName(prefix, "oauth_mcp_audit")
+
+/** 页面变更事件表（R15 变更通知，保留 30 天，支撑单调游标分页）。 */
+export const pageChangesTable = (prefix: string) =>
+  tableName(prefix, "page_changes")

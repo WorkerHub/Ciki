@@ -20,10 +20,11 @@ import { Hono } from "hono"
 import type { Context } from "hono"
 import {
   getPageRow,
-  softDeleteSubtree,
+  listSubtreeIds,
+  permanentDeleteSubtree,
   type PageRow
 } from "../db/queries/pages"
-import { latestVersionNo } from "../db/queries/revisions"
+import { getRevision, latestVersionNo } from "../db/queries/revisions"
 import { findDefaultSpace, isSpaceSlugTaken } from "../db/queries/spaces"
 import { readContent } from "../core/content-store"
 import {
@@ -37,9 +38,15 @@ import { createSpace } from "../core/space-create"
 import {
   createPage,
   renamePageWithRevision,
+  restorePageVersion,
   savePageContent
 } from "../core/page-write"
 import { applyPageMove } from "../core/page-move"
+import {
+  restoreTrashedSubtree,
+  softDeletePageSubtree
+} from "../core/page-restore"
+import { duplicatePageSubtree } from "../core/page-duplicate"
 import {
   appendMarkdownToTiptapDoc,
   appendNodesToTiptapDoc,
@@ -238,7 +245,7 @@ interface WritablePage {
   scope: TokenScope
 }
 
-/** 取当前令牌可写的页面：不存在/已软删/范围外/无写权一律 null（调用方回 404）。 */
+/** 取当前令牌可写的页面（不含已软删页）：不存在/已软删/范围外/无写权一律 null（回 404）。 */
 async function loadWritablePage(
   c: Context<HonoEnv>,
   rawId: string | undefined
@@ -250,6 +257,45 @@ async function loadWritablePage(
   const scope = tokenScope(c)
   if (!(await canWriteSpace(c, scope, row.space_id))) return null
   return { row, scope }
+}
+
+/** 取当前令牌可写的页面（包含已软删页，供 R11 版本恢复与 R12 回收站操作复用）。 */
+async function loadWritablePageIncludingDeleted(
+  c: Context<HonoEnv>,
+  rawId: string | undefined
+): Promise<WritablePage | null> {
+  const id = parseId(rawId)
+  if (id === null) return null
+  const row = await getPageRow(c.env.DB, getTablePrefix(c.env), id)
+  if (!row) return null
+  const scope = tokenScope(c)
+  if (!(await canWriteSpace(c, scope, row.space_id))) return null
+  return { row, scope }
+}
+
+/** 读取可选 JSON 请求体（空请求体视作 `{}`，非法 JSON 视为 null）。 */
+async function readOptionalJsonObject(
+  c: Context<HonoEnv>
+): Promise<Record<string, unknown> | null> {
+  const raw = await c.req.text()
+  if (raw.trim() === "") return {}
+  try {
+    const parsed: unknown = JSON.parse(raw)
+    if (
+      parsed === null ||
+      typeof parsed !== "object" ||
+      Array.isArray(parsed)
+    ) {
+      return null
+    }
+    return parsed as Record<string, unknown>
+  } catch {
+    return null
+  }
+}
+
+function pageUrl(c: Context<HonoEnv>, pageId: number): string {
+  return `${new URL(c.req.url).origin}/p/${pageId}`
 }
 
 /**
@@ -622,7 +668,10 @@ writeRoutes.post("/pages/batch-delete", async (c) => {
     }
 
     const now = new Date().toISOString()
-    await c.env.DB.batch(softDeleteSubtree(c.env.DB, prefix, row.id, now))
+    await softDeletePageSubtree(c.env.DB, prefix, row, {
+      userId: c.get("userId"),
+      now
+    })
     results.push({ id, ok: true })
   }
 
@@ -883,10 +932,287 @@ writeRoutes.delete("/pages/:id", async (c) => {
   if (!loaded) return pageNotFound(c)
   const { row } = loaded
   const now = new Date().toISOString()
-  await c.env.DB.batch(
-    softDeleteSubtree(c.env.DB, getTablePrefix(c.env), row.id, now)
-  )
+  await softDeletePageSubtree(c.env.DB, getTablePrefix(c.env), row, {
+    userId: c.get("userId"),
+    now
+  })
   return c.json({ success: true })
+})
+
+/**
+ * POST /api/write/pages/:id/versions/:version_no/restore：恢复页面到指定历史版本（R11）。
+ *
+ * - 恢复本身始终追加一条新版本记录（不回滚 `version_no`）；
+ * - 支持可选乐观锁 `expected_version_no` / `expected_updated_at`（冲突回 409）；
+ * - 对已软删除页面恢复版本时，更新正文与版本记录但**不自动取消软删**（也不回填 FTS）。
+ */
+writeRoutes.post("/pages/:id/versions/:version_no/restore", async (c) => {
+  const body = await readOptionalJsonObject(c)
+  if (body === null) return invalidBody(c)
+
+  const loaded = await loadWritablePageIncludingDeleted(c, c.req.param("id"))
+  if (!loaded) return pageNotFound(c)
+  const { row } = loaded
+
+  const versionNo = parseId(c.req.param("version_no"))
+  if (versionNo === null) {
+    return c.json({ error: "Revision not found" }, 404)
+  }
+
+  const prefix = getTablePrefix(c.env)
+  const precondition = await checkConcurrencyPrecondition(c, prefix, row, body)
+  if (!precondition.ok) return precondition.response
+
+  const revision = await getRevision(c.env.DB, prefix, row.id, versionNo)
+  if (!revision) {
+    return c.json({ error: "Revision not found" }, 404)
+  }
+
+  const outcome = await restorePageVersion(c.env, prefix, row, revision, {
+    userId: c.get("userId"),
+    now: new Date().toISOString()
+  })
+  if (!outcome.ok) {
+    if (outcome.kind === "unavailable") {
+      return c.json(
+        { error: "Page content unavailable", code: "CONTENT_MISSING" },
+        500
+      )
+    }
+    return c.json(
+      {
+        error: `Revision content cannot be rendered: ${outcome.error}`,
+        code: "REVISION_UNRENDERABLE"
+      },
+      422
+    )
+  }
+
+  const nextVersionNo = await currentPageVersionNo(
+    c.env.DB,
+    prefix,
+    outcome.page.id
+  )
+  return c.json({
+    ...pageMeta(outcome.page, nextVersionNo),
+    url: pageUrl(c, outcome.page.id),
+    deleted: outcome.page.deleted_at !== null
+  })
+})
+
+/**
+ * POST /api/write/pages/:id/restore：从回收站恢复软删除页面及其子树（R12）。
+ *
+ * - 原父页已不存在、已软删或不在原空间时，自动恢复到原空间根级并标明 `restored_to_root: true`；
+ * - 对未删除页面调用回 `409 PAGE_NOT_DELETED`；无目标空间写权或页面不存在回 `404`；
+ * - 支持可选乐观锁 `expected_version_no` / `expected_updated_at`。
+ */
+writeRoutes.post("/pages/:id/restore", async (c) => {
+  const body = await readOptionalJsonObject(c)
+  if (body === null) return invalidBody(c)
+
+  const loaded = await loadWritablePageIncludingDeleted(c, c.req.param("id"))
+  if (!loaded) return pageNotFound(c)
+  const { row } = loaded
+
+  if (!row.deleted_at) {
+    return c.json(
+      { error: "Page is not in trash", code: "PAGE_NOT_DELETED" },
+      409
+    )
+  }
+
+  const prefix = getTablePrefix(c.env)
+  const precondition = await checkConcurrencyPrecondition(c, prefix, row, body)
+  if (!precondition.ok) return precondition.response
+
+  const outcome = await restoreTrashedSubtree(
+    c.env.DB,
+    prefix,
+    { ...row, deleted_at: row.deleted_at },
+    {
+      userId: c.get("userId"),
+      now: new Date().toISOString(),
+      fallbackToRoot: true
+    }
+  )
+  if (!outcome.ok) {
+    return c.json(
+      { error: "Restore the parent page first", code: "PARENT_DELETED" },
+      409
+    )
+  }
+
+  return c.json({
+    success: true,
+    id: outcome.page.id,
+    space_id: outcome.page.space_id,
+    parent_id: outcome.page.parent_id,
+    sort_order: outcome.page.sort_order,
+    restored_count: outcome.restoredCount,
+    restored_to_root: outcome.restoredToRoot,
+    updated_at: outcome.page.updated_at,
+    url: pageUrl(c, outcome.page.id)
+  })
+})
+
+/**
+ * DELETE /api/write/pages/:id/permanent：彻底删除回收站中的页面及其子树（R12，不可逆）。
+ *
+ * - 仅对已软删除页面有效；未删页面回 `409 PAGE_NOT_DELETED`（防误删直达）；
+ * - 连带清理版本记录、评论与 FTS，R2 引用由既有月度清理回收；
+ * - 支持可选乐观锁 `expected_version_no` / `expected_updated_at`。
+ */
+writeRoutes.delete("/pages/:id/permanent", async (c) => {
+  const body = await readOptionalJsonObject(c)
+  if (body === null) return invalidBody(c)
+
+  const loaded = await loadWritablePageIncludingDeleted(c, c.req.param("id"))
+  if (!loaded) return pageNotFound(c)
+  const { row } = loaded
+
+  if (!row.deleted_at) {
+    return c.json(
+      { error: "Page is not in trash", code: "PAGE_NOT_DELETED" },
+      409
+    )
+  }
+
+  const prefix = getTablePrefix(c.env)
+  const precondition = await checkConcurrencyPrecondition(c, prefix, row, body)
+  if (!precondition.ok) return precondition.response
+
+  const subtreeIds = await listSubtreeIds(c.env.DB, prefix, row.id)
+  await c.env.DB.batch(permanentDeleteSubtree(c.env.DB, prefix, row.id))
+  return c.json({
+    success: true,
+    id: row.id,
+    deleted_count: Math.max(1, subtreeIds.length)
+  })
+})
+
+/**
+ * POST /api/write/pages/:id/duplicate：复制页面或整棵子树（R13）。
+ *
+ * - 直接复用源页 TipTap JSON（不经 Markdown 中转），富节点完整保留，不复制 R2 对象；
+ * - 副本生成新页面 ID、独立版本（`version_no = 1`），不复制评论；
+ * - 支持可选 `include_subtree`（默认 false）、`title`（默认「原标题 副本」）、
+ *   `space_id`、`parent_id`、`index`（默认放在原位置下一个同级）。
+ */
+writeRoutes.post("/pages/:id/duplicate", async (c) => {
+  const body = await readOptionalJsonObject(c)
+  if (body === null) return invalidBody(c)
+
+  const loaded = await loadWritablePage(c, c.req.param("id"))
+  if (!loaded) return pageNotFound(c)
+  const { row, scope } = loaded
+
+  if (
+    body.include_subtree !== undefined &&
+    typeof body.include_subtree !== "boolean"
+  ) {
+    return c.json({ error: "include_subtree must be a boolean" }, 400)
+  }
+  if (body.title !== undefined && typeof body.title !== "string") {
+    return c.json({ error: "title must be a string" }, 400)
+  }
+
+  const requestedSpace = readSpaceId(body.space_id)
+  if (!requestedSpace.ok) {
+    return c.json({ error: "space_id must be an integer" }, 400)
+  }
+  const targetSpaceId = requestedSpace.value ?? row.space_id
+  if (!(await canWriteSpace(c, scope, targetSpaceId))) {
+    return spaceNotFound(c)
+  }
+
+  // 未显式传 parent_id：同空间沿用源父页，跨空间默认落目标空间根级。
+  let parentId: number | null
+  if (body.parent_id === undefined) {
+    parentId = targetSpaceId === row.space_id ? row.parent_id : null
+  } else {
+    const parsedParent = readParentId(body.parent_id)
+    if (!parsedParent.ok) {
+      return c.json({ error: "parent_id must be an integer or null" }, 400)
+    }
+    parentId = parsedParent.value
+  }
+
+  let index: number | null = null
+  if (body.index !== undefined) {
+    if (
+      typeof body.index !== "number" ||
+      !Number.isInteger(body.index) ||
+      body.index < 0
+    ) {
+      return c.json({ error: "index must be a non-negative integer" }, 400)
+    }
+    index = body.index
+  }
+
+  const prefix = getTablePrefix(c.env)
+  if (parentId !== null) {
+    const parentRow = await getPageRow(c.env.DB, prefix, parentId)
+    if (parentRow && !tokenScopeAllows(scope, parentRow.space_id)) {
+      return pageNotFound(c)
+    }
+  }
+
+  const outcome = await duplicatePageSubtree(c.env, prefix, row, {
+    targetSpaceId,
+    parentId,
+    index,
+    title: body.title as string | undefined,
+    includeSubtree: Boolean(body.include_subtree),
+    userId: c.get("userId"),
+    siteAdmin: c.get("role") === "admin",
+    now: new Date().toISOString()
+  })
+
+  if (!outcome.ok) {
+    switch (outcome.error) {
+      case "invalid_title":
+        return c.json({ error: "Title must be 1-255 characters" }, 400)
+      case "parent_not_found":
+      case "parent_not_visible":
+        return pageNotFound(c)
+      case "parent_deleted":
+        return c.json(
+          { error: "Parent page is deleted", code: "PARENT_DELETED" },
+          409
+        )
+      case "parent_in_other_space":
+        return c.json(
+          {
+            error: "Parent page is in another space",
+            code: "SPACE_MISMATCH"
+          },
+          409
+        )
+      case "subtree_too_large":
+        return c.json(
+          {
+            error: "Subtree exceeds maximum duplicate limit",
+            code: "SUBTREE_TOO_LARGE"
+          },
+          400
+        )
+      case "content_unavailable":
+        return c.json(
+          { error: "Page content unavailable", code: "CONTENT_MISSING" },
+          500
+        )
+    }
+  }
+
+  return c.json(
+    {
+      ...pageMeta(outcome.root, 1),
+      url: pageUrl(c, outcome.root.id),
+      copied_count: outcome.copiedCount
+    },
+    201
+  )
 })
 
 /**

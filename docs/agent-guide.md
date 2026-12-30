@@ -166,6 +166,23 @@ Ciki 采用专表与职责分离设计，API 令牌分为两种类型（`kind`�
 }
 ```
 
+### 2.6 获取页面版本历史
+
+- **请求**：`GET /api/read/pages/:id/versions?limit=20&offset=0&include_content=1&format=markdown`
+- 支持已软删除页面（供恢复前核对），`limit` 1–50 默认 20，响应头带 `X-Has-More` / `X-Limit` / `X-Offset`。
+- 默认不带正文；`include_content=1` 时附带正文（`format=json` 切 TipTap JSON）。
+
+### 2.7 获取回收站列表
+
+- **请求**：`GET /api/read/trash?space_id=1&limit=20&offset=0`
+- 分页返回可见空间内的已软删除页面子树根（含 `deleted_at`、`deleted_by`、`deleted_by_name`、`child_count`），响应头带 `X-Has-More` / `X-Limit` / `X-Offset`。
+
+### 2.8 获取页面变更通知流
+
+- **请求**：`GET /api/read/changes?since=2026-12-29T00:00:00Z&limit=20`（续页传 `&cursor=<next_cursor>`）
+- 返回 `since` 之后的可见空间变更事件（`created` / `updated` / `moved` / `deleted` / `restored`），按时间与单调 ID 升序排列；使用 `next_cursor` 翻页不重不漏。
+- 保留期 30 天，超出返回 `410`（`code: "RETENTION_EXCEEDED"`）。
+
 ---
 
 ## 三、写接口（建页与改页）
@@ -255,6 +272,21 @@ Ciki 采用专表与职责分离设计，API 令牌分为两种类型（`kind`�
   "name": "新建知识库空间"
 }
 ```
+
+### 3.8 恢复历史版本
+
+- **请求**：`POST /api/write/pages/:id/versions/:version_no/restore`
+- 请求体可选 `{"expected_version_no": 3}` / `{"expected_updated_at": "..."}`。恢复本身生成新版本记录（不回滚 `version_no`），返回最新 `version_no`、`updated_at`、`url`、`deleted`；对已软删页恢复版本不自动取消软删。
+
+### 3.9 回收站恢复与彻底删除
+
+- **恢复页面**：`POST /api/write/pages/:id/restore`（恢复整棵子树；原父页缺失或已删时恢复至原空间根级并返回 `restored_to_root: true`）。
+- **彻底删除（不可逆）**：`DELETE /api/write/pages/:id/permanent`（仅对已软删除页面有效，未删页面返回 409 `PAGE_NOT_DELETED`；连带清理版本与评论，返回 `deleted_count`）。
+
+### 3.10 复制页面与子树
+
+- **请求**：`POST /api/write/pages/:id/duplicate`
+- 请求体可选 `{"include_subtree": false, "title": "原标题 副本", "space_id": 1, "parent_id": null, "index": 0}`。直接复制 TipTap JSON（不经 Markdown 中转），富节点完整保留，不复制 R2 对象与评论；返回新根页元数据（`version_no: 1`）、`url` 与 `copied_count`。
 
 ---
 
@@ -580,11 +612,11 @@ window.addEventListener("message", (event) => {
 - **空间范围模型**：MCP 授权不逐空间勾选，空间范围直接跟随授权时所选操作身份（默认名下首个启用中的 Agent 账户）的空间成员角色；Agent 未加入的空间对 MCP 完全不可见。
 - **内容格式**：API Token 通道（`/api/write/*`）继续严格只收 TipTap JSON（严禁 Markdown 中转）；**MCP 通道**支持混合格式——读默认返回 Markdown（可切 `format="json"`），写支持 Markdown 或 `content_json` 二选一。
 
-### 12.3 工具清单（共 11 个）
+### 12.3 工具清单（共 18 个）
 
-- **只读工具（`ciki:read`）**：`list_spaces`、`get_tree`、`search_pages`、`get_page`、`list_comments`。只读授权下 `tools/list` **不列出**写工具，直调写工具亦被拒绝。
-- **写工具（`ciki:write`，蕴含读）**：`create_page`、`update_page`、`append_content`、`move_page`、`delete_page`、`create_comment`。
-- `update_page`、`append_content`、`move_page`、`delete_page` 支持可选并发前置条件 `expected_version_no`（首选）或 `expected_updated_at`（省略则最后写入胜出）。
+- **只读工具（`ciki:read`，8 个）**：`list_spaces`、`get_tree`、`search_pages`、`get_page`、`list_comments`、`list_versions`、`list_trash`、`list_changes`。只读授权下 `tools/list` **不列出**写工具，直调写工具亦被拒绝。
+- **写工具（`ciki:write`，蕴含读，10 个）**：`create_page`、`update_page`、`append_content`、`move_page`、`delete_page`、`create_comment`、`restore_version`、`restore_page`、`permanent_delete_page`（不可逆）、`duplicate_page`。
+- `update_page`、`append_content`、`move_page`、`delete_page`、`restore_version`、`restore_page`、`permanent_delete_page` 支持可选并发前置条件 `expected_version_no`（首选）或 `expected_updated_at`（省略则最后写入胜出）。
 
 ### 12.4 Markdown 子集与富节点退路
 

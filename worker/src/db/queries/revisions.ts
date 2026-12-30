@@ -87,6 +87,34 @@ export async function listRevisions(
   return rows.results
 }
 
+export type RevisionDetailListRow = RevisionRow & {
+  editor_username?: string | null
+}
+
+/** 分页版本列表（供 API Token R11 与 MCP `list_versions` 共用，按 version_no 降序）。 */
+export async function listRevisionsPaginated(
+  db: D1Database,
+  prefix: string,
+  pageId: number,
+  options: { limit: number; offset: number }
+): Promise<{ rows: RevisionDetailListRow[]; hasMore: boolean }> {
+  const res = await db
+    .prepare(
+      `SELECT r.id, r.page_id, r.version_no, r.title, r.content_hash,
+              r.editor_id, r.created_at, u.username AS editor_username
+         FROM ${revisionsTable(prefix)} r
+         LEFT JOIN ${usersTable(prefix)} u ON u.id = r.editor_id
+        WHERE r.page_id = ?
+        ORDER BY r.version_no DESC
+        LIMIT ? OFFSET ?`
+    )
+    .bind(pageId, options.limit + 1, options.offset)
+    .all<RevisionDetailListRow>()
+  const hasMore = res.results.length > options.limit
+  const rows = hasMore ? res.results.slice(0, options.limit) : res.results
+  return { rows, hasMore }
+}
+
 /** 按「第 N 版」取一条版本（含 `content_hash` 指针）。 */
 export async function getRevision(
   db: D1Database,

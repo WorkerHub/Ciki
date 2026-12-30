@@ -21,11 +21,8 @@ import { getTablePrefix } from "../lib/table-prefix"
 import {
   getPageRow,
   listPageRows,
-  listSubtreeDeletedRows,
   listTrashRoots,
   permanentDeleteSubtree,
-  restoreSubtree,
-  softDeleteSubtree,
   updatePageCanvasPreview,
   type PageRow,
   type PageSummaryRow,
@@ -52,7 +49,6 @@ import {
   putContentHashed,
   readContent
 } from "../core/content-store"
-import { indexPageStatements } from "../lib/fts"
 import { parseId, readJsonBody, readParentId, readSpaceId } from "../lib/http"
 import {
   MAX_JSON_BYTES,
@@ -90,6 +86,10 @@ import {
 import { zipStream } from "../lib/zip-stream"
 import { createPage, savePageContent } from "../core/page-write"
 import { applyPageMove } from "../core/page-move"
+import {
+  restoreTrashedSubtree,
+  softDeletePageSubtree
+} from "../core/page-restore"
 import { DELETED_AUTHOR_NAME } from "./comments"
 import {
   revisionContent,
@@ -385,31 +385,6 @@ pageRoutes.get("/trash", async (context) => {
 })
 
 const MAX_TRASH_BATCH_IDS = 100
-const RESTORE_FTS_CHUNK_SIZE = 40
-
-async function restoreSubtreeWithFts(
-  database: D1Database,
-  prefix: string,
-  pageId: number,
-  deletedAt: string,
-  now: string
-): Promise<void> {
-  const rows = await listSubtreeDeletedRows(database, prefix, pageId, deletedAt)
-  await database.batch(restoreSubtree(database, prefix, pageId, deletedAt, now))
-  // 分批重建 FTS 索引，避免大子树恢复一次性把所有 content_text 塞进单个 db.batch 触发 D1 上限。
-  for (let i = 0; i < rows.length; i += RESTORE_FTS_CHUNK_SIZE) {
-    const chunk = rows.slice(i, i + RESTORE_FTS_CHUNK_SIZE)
-    await database.batch(
-      chunk.flatMap((row) =>
-        indexPageStatements(database, prefix, {
-          id: row.id,
-          title: row.title,
-          contentText: row.content_text
-        })
-      )
-    )
-  }
-}
 
 pageRoutes.post("/trash/batch", async (context) => {
   const body = await readJsonBody<BatchTrashBody>(context)
@@ -475,27 +450,25 @@ pageRoutes.post("/trash/batch", async (context) => {
         continue
       }
 
-      if (page.parent_id !== null) {
-        const parent = await getPageRow(database, prefix, page.parent_id)
-        if (parent?.deleted_at) {
-          results.push({
-            id: pageId,
-            ok: false,
-            error: "Restore the parent page first",
-            code: "PARENT_DELETED"
-          })
-          continue
-        }
-      }
-
-      const now = new Date().toISOString()
-      await restoreSubtreeWithFts(
+      const outcome = await restoreTrashedSubtree(
         database,
         prefix,
-        page.id,
-        page.deleted_at,
-        now
+        { ...page, deleted_at: page.deleted_at },
+        {
+          userId: context.get("userId"),
+          now: new Date().toISOString(),
+          fallbackToRoot: false
+        }
       )
+      if (!outcome.ok) {
+        results.push({
+          id: pageId,
+          ok: false,
+          error: "Restore the parent page first",
+          code: "PARENT_DELETED"
+        })
+        continue
+      }
       results.push({ id: pageId, ok: true })
     } else {
       if (!page) {
@@ -1034,7 +1007,10 @@ pageRoutes.delete("/:id", async (c) => {
   if (!canEditPages(role)) return forbidden(c)
 
   const now = new Date().toISOString()
-  await db.batch(softDeleteSubtree(db, prefix, page.id, now))
+  await softDeletePageSubtree(db, prefix, page, {
+    userId: c.get("userId"),
+    now
+  })
   return c.json({ success: true })
 })
 
@@ -1050,18 +1026,22 @@ pageRoutes.post("/:id/restore", async (c) => {
   if (!role) return pageNotFound(c)
   if (!canEditPages(role)) return forbidden(c)
 
-  if (page.parent_id !== null) {
-    const parent = await getPageRow(db, prefix, page.parent_id)
-    if (parent?.deleted_at) {
-      return c.json(
-        { error: "Restore the parent page first", code: "PARENT_DELETED" },
-        409
-      )
+  const outcome = await restoreTrashedSubtree(
+    db,
+    prefix,
+    { ...page, deleted_at: page.deleted_at },
+    {
+      userId: c.get("userId"),
+      now: new Date().toISOString(),
+      fallbackToRoot: false
     }
+  )
+  if (!outcome.ok) {
+    return c.json(
+      { error: "Restore the parent page first", code: "PARENT_DELETED" },
+      409
+    )
   }
-
-  const now = new Date().toISOString()
-  await restoreSubtreeWithFts(db, prefix, page.id, page.deleted_at, now)
   return c.json({ success: true })
 })
 
