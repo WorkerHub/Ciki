@@ -3,7 +3,7 @@
  * 线上由 CI 经 `cf deploy --secrets-file` 上传，本地来自 `worker/.dev.vars`
  * （见 `worker/.dev.vars.example`，已被 gitignore）。
  */
-import type { TokenScope } from "./core/token-scope"
+import type { TokenKind, TokenScope } from "./core/token-scope"
 
 export interface Env {
   /** 共享 D1（既有 workerhub 库）：表名一律经 getTablePrefix() 拼前缀。 */
@@ -81,5 +81,7 @@ export type HonoEnv = {
     tokenScope: TokenScope
     /** 命中的 API 令牌主键，供子查询过滤 `token_space_scopes` 避免大范围 `IN (...)` 撞 D1 参数上限。 */
     tokenId: number
+    /** 命中的 API 令牌种类（`read` 或 `write`）。 */
+    tokenKind: TokenKind
   }
 }

@@ -22,17 +22,28 @@
 import { Hono } from "hono"
 import type { Context } from "hono"
 import { getPageRow } from "../db/queries/pages"
+import { findAuditClientsByCommentIds } from "../db/queries/oauth"
+import { latestVersionNo } from "../db/queries/revisions"
+import { findUserById } from "../db/queries/users"
 import { readContent } from "../core/content-store"
 import { resolveSpaceRole } from "../core/space-access"
-import { listTokenVisibleSpaces, tokenScopeAllows } from "../core/token-scope"
+import {
+  listTokenVisibleSpaces,
+  listTokenVisibleSpacesWithRole,
+  tokenScopeAllows
+} from "../core/token-scope"
 import { makeSnippet, toMatchQuery } from "../lib/fts"
 import { parseId } from "../lib/http"
+import { inspectRichNodes } from "../lib/rich-nodes"
 import { toPlainText } from "../lib/sanitize"
 import {
+  apiTokensTable,
+  commentsTable,
   pagesFtsTable,
   pagesTable,
   spaceMembersTable,
-  tokenSpaceScopesTable
+  tokenSpaceScopesTable,
+  usersTable
 } from "../lib/tables"
 import { getTablePrefix } from "../lib/table-prefix"
 import { readTokenMiddleware } from "../middleware/read-token"
@@ -48,8 +59,11 @@ export const readRoutes = new Hono<HonoEnv>()
 // 整段只认令牌（只读令牌或读写令牌）：会话 Cookie 在这里无效（职责分离，见中间件注释）。
 readRoutes.use("*", readTokenMiddleware)
 
-/** 搜索上限（规格定版：20 条，不分页）。 */
+/** 搜索默认上限（支持 `?limit=1..50` 与 `?offset=0..` 分页）。 */
 export const READ_SEARCH_LIMIT = 20
+export const READ_SEARCH_MAX_LIMIT = 50
+export const READ_COMMENTS_DEFAULT_LIMIT = 50
+export const READ_COMMENTS_MAX_LIMIT = 200
 
 /** 一段 WHERE 片段 + 它自己的绑定值（树的成员过滤与范围过滤各一段）。 */
 interface SpaceFilter {
@@ -107,6 +121,69 @@ function filterBinds(filters: SpaceFilter[]): number[] {
 }
 
 /**
+ * GET /api/read/me：令牌身份自查（R10）。
+ *
+ * 返回当前令牌的操作身份（含 Agent 归属）、令牌自身属性（id/kind/name/space_ids）
+ * 及有效可见空间与各空间角色，便于调用方一次性诊断权限边界。
+ */
+readRoutes.get("/me", async (c) => {
+  const prefix = getTablePrefix(c.env)
+  const db = c.env.DB
+  const userId = c.get("userId")
+  const tokenId = c.get("tokenId")
+  const scope = c.get("tokenScope")
+  const isSiteAdmin = c.get("role") === "admin"
+
+  const [user, tokenRow, spaces] = await Promise.all([
+    findUserById(db, prefix, userId),
+    db
+      .prepare(
+        `SELECT id, kind, name FROM ${apiTokensTable(prefix)} WHERE id = ?`
+      )
+      .bind(tokenId)
+      .first<{ id: number; kind: string; name: string }>(),
+    listTokenVisibleSpacesWithRole(db, prefix, {
+      userId,
+      isSiteAdmin,
+      scope
+    })
+  ])
+
+  if (!user) {
+    return c.json({ error: "Unauthorized" }, 401)
+  }
+
+  let ownerUsername: string | null = null
+  if (user.kind === "agent" && user.owner_user_id !== null) {
+    const owner = await findUserById(db, prefix, user.owner_user_id)
+    ownerUsername = owner?.username ?? null
+  }
+
+  return c.json({
+    user: {
+      id: user.id,
+      username: user.username,
+      kind: user.kind,
+      role: user.role,
+      owner_user_id: user.kind === "agent" ? user.owner_user_id : null,
+      owner_username: ownerUsername
+    },
+    token: {
+      id: tokenRow?.id ?? tokenId,
+      kind: tokenRow?.kind ?? c.get("tokenKind"),
+      name: tokenRow?.name ?? "",
+      space_ids: scope
+    },
+    spaces: spaces.map((space) => ({
+      id: space.id,
+      name: space.name,
+      slug: space.slug,
+      role: space.role
+    }))
+  })
+})
+
+/**
  * 令牌的**有效可见空间**（§1）：主人可见空间 ∩ 令牌范围，排序沿用站内空间列表的
  * `SPACE_ORDER`（默认空间在前 → 名称大小写不敏感 → 创建时间）。
  *
@@ -138,50 +215,170 @@ interface TreeRow {
 }
 
 /**
- * 解析可选的 `?space_id=` 查询参数：
- * - 未传或空串 → null（不按单空间收窄，仍受成员与令牌范围过滤）；
- * - 正整数 → 解析后的空间 id；
- * - 其余非法值 → 400。
+ * 解析可选的正整数查询参数（未传或空串 → null；其余非法值 → 400）。
  */
-function parseOptionalSpaceId(
-  c: Context<HonoEnv>
+function parseOptionalPositiveIntQuery(
+  c: Context<HonoEnv>,
+  name: string
 ): { ok: true; value: number | null } | { ok: false; response: Response } {
-  const raw = c.req.query("space_id")
+  const raw = c.req.query(name)
   if (raw === undefined || raw.trim() === "") {
     return { ok: true, value: null }
   }
-  const spaceId = parseId(raw.trim())
-  if (spaceId === null) {
+  const parsed = parseId(raw.trim())
+  if (parsed === null) {
     return {
       ok: false,
-      response: c.json({ error: "space_id must be a positive integer" }, 400)
+      response: c.json({ error: `${name} must be a positive integer` }, 400)
     }
   }
-  return { ok: true, value: spaceId }
+  return { ok: true, value: parsed }
+}
+
+/** 解析可选的 `limit` / `offset` 分页参数。 */
+function parseOptionalLimitOffset(
+  c: Context<HonoEnv>,
+  defaultLimit: number,
+  maxLimit: number
+):
+  | { ok: true; limit: number; offset: number }
+  | { ok: false; response: Response } {
+  let limit = defaultLimit
+  const rawLimit = c.req.query("limit")
+  if (rawLimit !== undefined && rawLimit.trim() !== "") {
+    const parsed = parseId(rawLimit.trim())
+    if (parsed === null || parsed > maxLimit) {
+      return {
+        ok: false,
+        response: c.json(
+          { error: `limit must be an integer between 1 and ${maxLimit}` },
+          400
+        )
+      }
+    }
+    limit = parsed
+  }
+
+  let offset = 0
+  const rawOffset = c.req.query("offset")
+  if (rawOffset !== undefined && rawOffset.trim() !== "") {
+    const trimmed = rawOffset.trim()
+    if (!/^(?:0|[1-9]\d*)$/.test(trimmed)) {
+      return {
+        ok: false,
+        response: c.json(
+          { error: "offset must be a non-negative integer" },
+          400
+        )
+      }
+    }
+    const parsed = Number(trimmed)
+    if (!Number.isSafeInteger(parsed) || parsed < 0) {
+      return {
+        ok: false,
+        response: c.json(
+          { error: "offset must be a non-negative integer" },
+          400
+        )
+      }
+    }
+    offset = parsed
+  }
+
+  return { ok: true, limit, offset }
+}
+
+/** 解析可选的 ISO 8601 `updated_after` 查询参数并归一到 UTC ISO 字符串。 */
+function parseOptionalUpdatedAfter(
+  c: Context<HonoEnv>
+): { ok: true; value: string | null } | { ok: false; response: Response } {
+  const raw = c.req.query("updated_after")
+  if (raw === undefined || raw.trim() === "") {
+    return { ok: true, value: null }
+  }
+  const trimmed = raw.trim()
+  const ms = Date.parse(trimmed)
+  if (Number.isNaN(ms)) {
+    return {
+      ok: false,
+      response: c.json(
+        { error: "updated_after must be a valid ISO 8601 timestamp" },
+        400
+      )
+    }
+  }
+  return { ok: true, value: new Date(ms).toISOString() }
 }
 
 /**
  * 全部未删页面的扁平表（不分页、不建树）：`parent_id` 给调用方自己拼层级。
- * 支持可选 `?space_id=<id>` 过滤单空间（与成员权及令牌范围求交）。
+ * 支持可选过滤参数：
+ * - `?space_id=<id>`：过滤单空间（与成员权及令牌范围求交）；
+ * - `?parent_id=<id>`：仅返回该父页（未删且可见）下的全部后代子树；
+ * - `?updated_after=<ISO8601>`：仅返回 `updated_at` 晚于指定时间的页面（增量拉取）。
  *
  * 排序按「空间 → 同级顺序 → 创建时间」，与站内页面树一致，连接器拿到的顺序稳定。
  */
 readRoutes.get("/tree", async (c) => {
-  const spaceParam = parseOptionalSpaceId(c)
+  const spaceParam = parseOptionalPositiveIntQuery(c, "space_id")
   if (!spaceParam.ok) return spaceParam.response
+  const parentParam = parseOptionalPositiveIntQuery(c, "parent_id")
+  if (!parentParam.ok) return parentParam.response
+  const updatedAfterParam = parseOptionalUpdatedAfter(c)
+  if (!updatedAfterParam.ok) return updatedAfterParam.response
 
   const prefix = getTablePrefix(c.env)
+  const pages = pagesTable(prefix)
   const filters = spaceFilters(c, prefix)
   if (spaceParam.value !== null) {
     filters.push({ sql: "AND p.space_id = ?", binds: [spaceParam.value] })
   }
-  const where = filters.map((filter) => filter.sql).join("\n        ")
-  const binds = filterBinds(filters)
+
+  let cteSql = ""
+  const binds: Array<number | string> = []
+  if (parentParam.value !== null) {
+    // 先校验父页自身未删且落在可读空间范围内，再递归展开其全部未删后代（不含父页自身）。
+    const parentWhere = filters.map((filter) => filter.sql).join("\n        ")
+    const parentBinds = filterBinds(filters)
+    cteSql = `WITH RECURSIVE subtree(id) AS (
+      SELECT p.id
+        FROM ${pages} p
+       WHERE p.parent_id = ?
+         AND p.deleted_at IS NULL
+         AND EXISTS (
+           SELECT 1
+             FROM ${pages} root
+            WHERE root.id = ?
+              AND root.deleted_at IS NULL
+              ${parentWhere.replaceAll("p.space_id", "root.space_id")}
+         )
+      UNION ALL
+      SELECT child.id
+        FROM ${pages} child
+        JOIN subtree s ON child.parent_id = s.id
+       WHERE child.deleted_at IS NULL
+    )
+    `
+    binds.push(parentParam.value, parentParam.value, ...parentBinds)
+  }
+
+  const whereParts = filters.map((filter) => filter.sql)
+  binds.push(...filterBinds(filters))
+
+  if (parentParam.value !== null) {
+    whereParts.push("AND p.id IN (SELECT id FROM subtree)")
+  }
+  if (updatedAfterParam.value !== null) {
+    whereParts.push("AND p.updated_at > ?")
+    binds.push(updatedAfterParam.value)
+  }
+
+  const where = whereParts.join("\n        ")
   const stmt = c.env.DB.prepare(
-    `SELECT p.id AS id, p.title AS title, p.parent_id AS parent_id,
+    `${cteSql}SELECT p.id AS id, p.title AS title, p.parent_id AS parent_id,
             p.space_id AS space_id, p.sort_order AS sort_order,
             p.updated_at AS updated_at
-       FROM ${pagesTable(prefix)} p
+       FROM ${pages} p
       WHERE p.deleted_at IS NULL
         ${where}
       ORDER BY p.space_id, p.sort_order, p.created_at`
@@ -205,23 +402,38 @@ readRoutes.get("/tree", async (c) => {
 
 interface SearchHitRow {
   id: number
+  spaceId: number
   title: string
   contentText: string
   updatedAt: string
 }
 
 /**
- * 全文搜索：复用 FTS5 索引、同一支查询构造与 bm25 排序（`routes/search.ts` 的口径），
- * 上限固定 20 条。支持可选 `?space_id=<id>` 过滤单空间（与成员权及令牌范围求交）。
+ * 全文搜索：复用 FTS5 索引、同一支查询构造与 bm25 排序（`routes/search.ts` 的口径）。
+ * 支持可选 `?space_id=<id>` 过滤单空间，以及 `?limit=1..50`（默认 20）与 `?offset=0..` 分页；
+ * 响应体保持数组形态（向后兼容），结果项附带 `space_id`，并通过响应头
+ * `X-Has-More` / `X-Limit` / `X-Offset` 暴露分页元信息。
  * 命中片段是纯文本（不含 HTML），由调用方自行高亮。
  */
 readRoutes.get("/search", async (c) => {
-  const spaceParam = parseOptionalSpaceId(c)
+  const spaceParam = parseOptionalPositiveIntQuery(c, "space_id")
   if (!spaceParam.ok) return spaceParam.response
+  const paging = parseOptionalLimitOffset(
+    c,
+    READ_SEARCH_LIMIT,
+    READ_SEARCH_MAX_LIMIT
+  )
+  if (!paging.ok) return paging.response
+
+  c.header("X-Limit", String(paging.limit))
+  c.header("X-Offset", String(paging.offset))
 
   const query = (c.req.query("q") ?? "").trim()
   const match = toMatchQuery(query)
-  if (!match) return c.json([])
+  if (!match) {
+    c.header("X-Has-More", "false")
+    return c.json([])
+  }
 
   const prefix = getTablePrefix(c.env)
   const fts = pagesFtsTable(prefix)
@@ -232,6 +444,7 @@ readRoutes.get("/search", async (c) => {
   const where = filters.map((filter) => filter.sql).join("\n        ")
   const stmt = c.env.DB.prepare(
     `SELECT CAST(f.page_id AS INTEGER) AS id,
+            p.space_id AS spaceId,
             p.title AS title,
             p.content_text AS contentText,
             p.updated_at AS updatedAt
@@ -241,15 +454,20 @@ readRoutes.get("/search", async (c) => {
       WHERE ${fts} MATCH ?
         ${where}
       ORDER BY bm25(${fts}, 0.0, 10.0, 1.0)
-      LIMIT ?`
+      LIMIT ? OFFSET ?`
   )
   const rows = await stmt
-    .bind(match, ...filterBinds(filters), READ_SEARCH_LIMIT)
+    .bind(match, ...filterBinds(filters), paging.limit + 1, paging.offset)
     .all<SearchHitRow>()
 
+  const hasMore = rows.results.length > paging.limit
+  const slice = hasMore ? rows.results.slice(0, paging.limit) : rows.results
+  c.header("X-Has-More", hasMore ? "true" : "false")
+
   return c.json(
-    rows.results.map((row) => ({
+    slice.map((row) => ({
       id: row.id,
+      space_id: row.spaceId,
       title: toPlainText(row.title),
       snippet: makeSnippet(row.contentText || row.title, query),
       updated_at: row.updatedAt
@@ -260,8 +478,9 @@ readRoutes.get("/search", async (c) => {
 /**
  * 单页正文。
  *
- * 默认给 `markdown`（即落库的 `content_md`，热路径只读 D1）；`?format=json` 时改给
- * `content_json`（按 `content_hash` 从内容桶取原文），两者不并存。
+ * 默认给 `markdown`（即落库的 `content_md`）；`?format=json` 时改给 `content_json`
+ * （按 `content_hash` 从内容桶取原文），两者不并存。
+ * 两种格式均附带 `version_no`、`markdown_writable`、`rich_node_types`（语义与 MCP `get_page` 对齐）。
  *
  * 不存在、已软删、或所在空间不在令牌的有效可见范围（非成员或范围外），一律 404——
  * 不泄露页面存在性，与站内页面直链口径一致。先判范围（纯谓词、不查库），再算成员角色。
@@ -286,29 +505,140 @@ readRoutes.get("/pages/:id", async (c) => {
   )
   if (!role) return c.json({ error: "Page not found" }, 404)
 
+  const wantsJson = c.req.query("format") === "json"
+  const [latestVer, rawJsonResult] = await Promise.all([
+    latestVersionNo(db, prefix, row.id),
+    readContent(c.env, row.content_hash)
+      .then((json) => ({ ok: true as const, json }))
+      .catch(() => ({ ok: false as const }))
+  ])
+
+  if (wantsJson && !rawJsonResult.ok) {
+    return c.json(
+      { error: "Page content unavailable", code: "CONTENT_MISSING" },
+      500
+    )
+  }
+
+  const inspection = rawJsonResult.ok
+    ? inspectRichNodes(rawJsonResult.json)
+    : { markdownWritable: false, richNodeTypes: ["unknown"] }
+
   const base = {
     id: row.id,
     title: toPlainText(row.title),
     parent_id: row.parent_id,
     space_id: row.space_id,
     sort_order: row.sort_order,
+    version_no: latestVer ?? 1,
+    markdown_writable: inspection.markdownWritable,
+    rich_node_types: inspection.richNodeTypes,
     created_at: row.created_at,
     updated_at: row.updated_at
   }
-  if (c.req.query("format") === "json") {
-    try {
-      return c.json({
-        ...base,
-        content_json: await readContent(c.env, row.content_hash)
-      })
-    } catch {
-      return c.json(
-        { error: "Page content unavailable", code: "CONTENT_MISSING" },
-        500
-      )
-    }
+  if (wantsJson && rawJsonResult.ok) {
+    return c.json({
+      ...base,
+      content_json: rawJsonResult.json
+    })
   }
   return c.json({ ...base, markdown: row.content_md })
+})
+
+/**
+ * GET /api/read/pages/:id/comments：页面评论列表（R14，与 MCP `list_comments` 对齐）。
+ *
+ * 支持 `?limit=1..200`（默认 50）与 `?offset=0..` 分页，仅返回未软删评论，
+ * 按创建时间升序排列。无权或不存在页面统一 404，不泄露存在性。
+ */
+readRoutes.get("/pages/:id/comments", async (c) => {
+  const paging = parseOptionalLimitOffset(
+    c,
+    READ_COMMENTS_DEFAULT_LIMIT,
+    READ_COMMENTS_MAX_LIMIT
+  )
+  if (!paging.ok) return paging.response
+
+  const prefix = getTablePrefix(c.env)
+  const db = c.env.DB
+  const id = parseId(c.req.param("id"))
+  if (id === null) return c.json({ error: "Page not found" }, 404)
+  const row = await getPageRow(db, prefix, id)
+  if (!row || row.deleted_at) return c.json({ error: "Page not found" }, 404)
+  if (!tokenScopeAllows(c.get("tokenScope"), row.space_id)) {
+    return c.json({ error: "Page not found" }, 404)
+  }
+
+  const role = await resolveSpaceRole(
+    db,
+    prefix,
+    row.space_id,
+    c.get("userId"),
+    c.get("role") === "admin"
+  )
+  if (!role) return c.json({ error: "Page not found" }, 404)
+
+  const rows = await db
+    .prepare(
+      `SELECT cm.id AS id,
+              cm.parent_id AS parent_id,
+              cm.author_id AS author_id,
+              cm.body_md AS body_md,
+              cm.created_at AS created_at,
+              cm.edited_at AS edited_at,
+              u.username AS author_username,
+              u.kind AS author_kind,
+              o.username AS author_owner_name
+         FROM ${commentsTable(prefix)} cm
+         LEFT JOIN ${usersTable(prefix)} u ON u.id = cm.author_id
+         LEFT JOIN ${usersTable(prefix)} o
+           ON u.kind = 'agent' AND o.id = u.owner_user_id
+        WHERE cm.page_id = ? AND cm.deleted_at IS NULL
+        ORDER BY cm.created_at, cm.rowid
+        LIMIT ? OFFSET ?`
+    )
+    .bind(row.id, paging.limit + 1, paging.offset)
+    .all<{
+      id: number
+      parent_id: number | null
+      author_id: number
+      body_md: string
+      created_at: string
+      edited_at: string | null
+      author_username: string | null
+      author_kind: string | null
+      author_owner_name: string | null
+    }>()
+
+  const hasMore = rows.results.length > paging.limit
+  const slice = hasMore ? rows.results.slice(0, paging.limit) : rows.results
+  const viaMap = await findAuditClientsByCommentIds(
+    db,
+    prefix,
+    slice.map((item) => item.id)
+  )
+
+  return c.json({
+    comments: slice.map((item) => {
+      const isAgent = item.author_kind === "agent"
+      const viaClientName = viaMap.get(item.id) ?? null
+      return {
+        id: item.id,
+        parent_id: item.parent_id,
+        author_id: item.author_id,
+        author_name: item.author_username ?? "已注销用户",
+        is_agent: isAgent,
+        owner_name: isAgent ? (item.author_owner_name ?? null) : null,
+        via_client_name: viaClientName,
+        body_markdown: item.body_md,
+        created_at: item.created_at,
+        edited_at: item.edited_at
+      }
+    }),
+    limit: paging.limit,
+    offset: paging.offset,
+    has_more: hasMore
+  })
 })
 
 /**

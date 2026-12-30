@@ -36,6 +36,32 @@ Ciki 采用专表与职责分离设计，API 令牌分为两种类型（`kind`�
 
 使用只读或读写令牌，通过 `/api/read/*` 查询文档内容与结构。
 
+### 2.0 令牌身份自查
+
+- **请求**：`GET /api/read/me`
+- **响应示例**：返回当前令牌的操作身份（含 Agent 归属）、令牌类型与空间范围，以及可见空间与各自角色：
+```json
+{
+  "user": {
+    "id": 2,
+    "username": "muse",
+    "kind": "agent",
+    "role": "user",
+    "owner_user_id": 1,
+    "owner_username": "pama"
+  },
+  "token": {
+    "id": 5,
+    "kind": "write",
+    "name": "Muse Token",
+    "space_ids": null
+  },
+  "spaces": [
+    { "id": 1, "name": "工程技术", "slug": "engineering", "role": "editor" }
+  ]
+}
+```
+
 ### 2.1 获取可见空间列表
 
 - **请求**：`GET /api/read/spaces`
@@ -51,7 +77,7 @@ Ciki 采用专表与职责分离设计，API 令牌分为两种类型（`kind`�
 
 ### 2.2 获取页面树
 
-- **请求**：`GET /api/read/tree?space_id=1`（`space_id` 可选，缺省按令牌范围过滤）
+- **请求**：`GET /api/read/tree?space_id=1&parent_id=101&updated_after=2026-12-01T00:00:00Z`（`space_id`、`parent_id` 子树、`updated_after` 增量拉取均可选）
 - **响应示例**：返回未删除页面的扁平列表，调用方通过 `parent_id` 组装父子层级：
 ```json
 [
@@ -76,12 +102,13 @@ Ciki 采用专表与职责分离设计，API 令牌分为两种类型（`kind`�
 
 ### 2.3 全文检索
 
-- **请求**：`GET /api/read/search?q=架构设计&space_id=1`
-- **响应示例**：返回匹配的页面及纯文本匹配摘要（`snippet`，不含 HTML，由调用方自行高亮）：
+- **请求**：`GET /api/read/search?q=架构设计&space_id=1&limit=20&offset=0`（`limit` 1–50 默认 20，`offset` 默认 0；响应头附带 `X-Has-More`、`X-Limit`、`X-Offset`）
+- **响应示例**：返回匹配的页面（含 `space_id`）及纯文本匹配摘要（`snippet`，不含 HTML，由调用方自行高亮）：
 ```json
 [
   {
     "id": 101,
+    "space_id": 1,
     "title": "架构总览",
     "snippet": "本文介绍系统的整体…",
     "updated_at": "2026-11-26T08:00:00.000Z"
@@ -92,7 +119,7 @@ Ciki 采用专表与职责分离设计，API 令牌分为两种类型（`kind`�
 ### 2.4 获取页面正文详情
 
 - **请求**：`GET /api/read/pages/:id`
-- **默认响应**：返回元数据与只读 Markdown（`markdown` 字段），适用于快速检阅正文：
+- **默认响应**：返回元数据（含 `version_no`、`markdown_writable`、`rich_node_types`，语义与 MCP `get_page` 对齐）与只读 Markdown（`markdown` 字段）：
 ```json
 {
   "id": 101,
@@ -100,15 +127,44 @@ Ciki 采用专表与职责分离设计，API 令牌分为两种类型（`kind`�
   "parent_id": null,
   "space_id": 1,
   "sort_order": 0,
+  "version_no": 3,
+  "markdown_writable": true,
+  "rich_node_types": [],
   "created_at": "2026-11-20T00:00:00.000Z",
   "updated_at": "2026-11-26T08:00:00.000Z",
   "markdown": "## 架构设计\n\n系统由以下核心模块组成…"
 }
 ```
 
-- **获取 TipTap JSON 正文**：编辑或修改页面前，必须附带参数 `?format=json`：
+- **获取 TipTap JSON 正文**：编辑或修改页面前，附带参数 `?format=json`：
   `GET /api/read/pages/:id?format=json`
-  响应包含完整 `content_json` 对象（与编辑器结构完全一致）。
+  响应包含完整 `content_json` 字符串以及 `version_no`、`markdown_writable`、`rich_node_types`。
+
+### 2.5 获取页面评论列表
+
+- **请求**：`GET /api/read/pages/:id/comments?limit=50&offset=0`（`limit` 1–200 默认 50，`offset` 默认 0）
+- **响应示例**：按时间升序返回未删除评论：
+```json
+{
+  "comments": [
+    {
+      "id": 1,
+      "parent_id": null,
+      "author_id": 2,
+      "author_name": "alice",
+      "is_agent": false,
+      "owner_name": null,
+      "via_client_name": null,
+      "body_markdown": "补充了并发保护说明",
+      "created_at": "2026-12-30T01:00:00.000Z",
+      "edited_at": null
+    }
+  ],
+  "limit": 50,
+  "offset": 0,
+  "has_more": false
+}
+```
 
 ---
 
@@ -138,49 +194,67 @@ Ciki 采用专表与职责分离设计，API 令牌分为两种类型（`kind`�
 ```
 `space_id` 省略时将落入实例的默认空间；`parent_id` 省略时位于空间根级。成功返回 201 及元数据信息。
 
-### 3.2 修改页面
+### 3.2 修改页面（含乐观锁）
 
 - **请求**：`PUT /api/write/pages/:id`
-- **请求体**：`{"content_json": ...}` 或 `{"title": "新标题", "content_json": ...}`。
+- **请求体**：`{"content_json": ..., "expected_version_no": 3}` 或 `{"title": "新标题", "expected_updated_at": "..."}`。
+  - 支持可选乐观锁 `expected_version_no`（正整数，首选）与 `expected_updated_at`（ISO 时间串）；不匹配时返回 `409 Conflict`（`code: "VERSION_CONFLICT"`，附 `current_version_no` 与 `current_updated_at`）且不修改页面。
+  - 纯改标题同样会写入一条版本记录并递增 `version_no`（与 MCP `update_page` 对齐）。
+  - 响应返回包含最新 `version_no` 的页面元数据。
 
 > [!CAUTION]
 > **写操作铁律**：
-> 1. **只传 `content_json`，禁止走 Markdown 中转**：服务端正文存储为标准 TipTap JSON 结构，不提供 Markdown→JSON 转换链。若将 `markdown` 转为纯文本修改后再逆推，会彻底破坏画布（`excalidraw`）、嵌入块（`htmlEmbed`）、代码块折叠状态以及表格等复杂节点。
+> 1. **整篇覆盖只传 `content_json`，禁止走 Markdown 中转**：`PUT /api/write/pages/:id` 不收 Markdown；如需在文末追加内容（尤其对含画布/Embed 的富节点页），请使用 `POST /api/write/pages/:id/append`。
 > 2. **更新标题**：仅当确实需要重命名时才传入 `title`；省略 `title` 时服务端自动沿用现存标题。
-> 3. **安全操作步骤**：批量改动前，必须先备份原始 `content_json`，并先选取一页进行小规模试点验证无误后，再推进批量写入。
+> 3. **安全操作步骤**：写入前先读回 `version_no`，携带 `expected_version_no` 防止覆盖他人并发编辑。
 
-### 3.3 移动页面
+### 3.3 文末追加内容
+
+- **请求**：`POST /api/write/pages/:id/append`
+- **请求体**：传 `markdown`（非空字符串）或 `content_json`（TipTap 块节点、节点数组或 `doc`）二选一，支持可选 `expected_version_no` / `expected_updated_at`。
+- 不触碰既有节点，含 `excalidraw` / `htmlEmbed` / 合并表格等富节点的页面均可安全追加；返回含最新 `version_no` 的页面元数据。
+
+### 3.4 移动页面（支持跨空间）
 
 - **请求**：`POST /api/write/pages/:id/move`
-- **请求体**：`{"parent_id": 2, "index": 0, "space_id": 1}`
-  跨空间移动要求源与目标空间均在令牌权限范围内；`index` 为目标父级下的从 0 起算的同级序号。
+- **请求体**：`{"parent_id": 2, "index": 0, "space_id": 1, "expected_version_no": 3}`
+  跨空间移动要求源与目标空间均在令牌权限范围内且有写权限（无权限返回 404 不泄露存在性）；`index` 为目标父级下从 0 起算的同级序号。
+- **响应**：`{"success": true, "id": 101, "space_id": 1, "parent_id": 2, "sort_order": 0, "updated_at": "..."}`。
 
-### 3.4 软删除页面
+### 3.5 软删除页面
 
 - **请求**：`DELETE /api/write/pages/:id`
   页面将被移入空间回收站，其子页面一并被软删除，可在站内回收站中恢复。
 
-### 3.5 创建空间
+### 3.6 批量移动与批量删除
+
+- **批量移动**：`POST /api/write/pages/batch-move`，请求体 `{"items": [{"id": 101, "space_id": 2, "parent_id": null, "index": 0}, ...]}`（单批最多 100 项）。
+- **批量软删**：`POST /api/write/pages/batch-delete`，请求体 `{"ids": [101, 102]}`（单批最多 100 项）。
+- 均按提交顺序逐项执行，部分失败不回滚已成功项，响应 `{"results": [...]}` 逐项返回成败与原因。
+
+### 3.7 创建空间
 
 - **请求**：`POST /api/write/spaces`
 - **鉴权要求**：仅**不限范围**（`spaceIds` 为 `null`）的 write 令牌可调用，新空间归属令牌所属账号并自动成为空间管理员；受限令牌回 403 Forbidden；read 令牌与导入令牌回 401。
 - **请求体**：
 ```json
 {
-  "title": "新建知识库空间",
+  "name": "新建知识库空间",
+  "slug": "optional-custom-slug",
   "description": "可选的空间描述"
 }
 ```
+（兼容 `title` 字段作为 `name` 别名；`slug` 可选，传入时冲突返回 409 `SPACE_SLUG_TAKEN`，省略时由服务端自动派生并保证唯一。）
 
 - **响应**：201 Created
 ```json
 {
   "id": 2,
-  "slug": "xin-jian-zhi-shi-ku-kong-jian",
-  "title": "新建知识库空间"
+  "slug": "optional-custom-slug",
+  "title": "新建知识库空间",
+  "name": "新建知识库空间"
 }
 ```
-`slug` 由服务端按现行唯一性规则自动派生并保证冲突递增，不接受调用方指定。
 
 ---
 

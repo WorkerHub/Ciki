@@ -539,3 +539,107 @@ export function appendMarkdownToTiptapDoc(
   }
   return merged
 }
+
+/**
+ * 将 TipTap JSON 片段（完整 `doc`、块级节点数组或单个块级节点，支持对象或 JSON 字符串）
+ * 追加到既有 TipTap 文档末尾，不触碰任何既有节点（含 excalidraw / htmlEmbed / 合并表格）。
+ */
+export function appendNodesToTiptapDoc(
+  existingJson: string | JSONContent,
+  fragment: unknown
+): JSONContent {
+  let existingDoc: unknown = existingJson
+  if (typeof existingJson === "string") {
+    try {
+      existingDoc = JSON.parse(existingJson)
+    } catch (err) {
+      throw new MarkdownConvertError("Existing page contentJson is invalid", {
+        cause: err
+      })
+    }
+  }
+  if (
+    typeof existingDoc !== "object" ||
+    existingDoc === null ||
+    Array.isArray(existingDoc) ||
+    (existingDoc as JSONContent).type !== "doc"
+  ) {
+    throw new MarkdownConvertError("Existing page contentJson must be a doc")
+  }
+
+  let parsedFragment: unknown = fragment
+  if (typeof fragment === "string") {
+    try {
+      parsedFragment = JSON.parse(fragment)
+    } catch (err) {
+      throw new MarkdownConvertError("content_json must be valid JSON", {
+        cause: err
+      })
+    }
+  }
+
+  let blocks: JSONContent[]
+  if (Array.isArray(parsedFragment)) {
+    blocks = parsedFragment as JSONContent[]
+  } else if (typeof parsedFragment === "object" && parsedFragment !== null) {
+    const obj = parsedFragment as JSONContent
+    if (obj.type === "doc") {
+      if (!Array.isArray(obj.content)) {
+        throw new MarkdownConvertError(
+          "content_json doc must have a non-empty content array"
+        )
+      }
+      blocks = obj.content
+    } else if (typeof obj.type === "string" && obj.type.length > 0) {
+      blocks = [obj]
+    } else {
+      throw new MarkdownConvertError(
+        "content_json must be a TipTap node, array of nodes, or doc"
+      )
+    }
+  } else {
+    throw new MarkdownConvertError(
+      "content_json must be a TipTap node, array of nodes, or doc"
+    )
+  }
+
+  if (
+    blocks.length === 0 ||
+    blocks.some(
+      (item) =>
+        typeof item !== "object" ||
+        item === null ||
+        Array.isArray(item) ||
+        typeof item.type !== "string" ||
+        item.type === "doc"
+    )
+  ) {
+    throw new MarkdownConvertError(
+      "content_json must contain one or more valid TipTap block nodes"
+    )
+  }
+
+  const prevContent = Array.isArray((existingDoc as JSONContent).content)
+    ? ((existingDoc as JSONContent).content as JSONContent[])
+    : []
+  const merged: JSONContent = {
+    ...(existingDoc as JSONContent),
+    type: "doc",
+    content: [...prevContent, ...blocks]
+  }
+
+  try {
+    parseTiptapDoc(merged)
+  } catch (err) {
+    if (err instanceof TiptapRenderError) {
+      throw new MarkdownConvertError(
+        `Appended content_json failed schema validation: ${err.message}`,
+        { cause: err }
+      )
+    }
+    throw new MarkdownConvertError("Failed to validate appended document", {
+      cause: err
+    })
+  }
+  return merged
+}

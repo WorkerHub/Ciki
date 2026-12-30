@@ -62,6 +62,91 @@ export function buildOpenApiSpec(version: string): Record<string, unknown> {
             actualBytes: {
               type: "integer",
               description: "实际字节数（仅 PAYLOAD_TOO_LARGE 出现）"
+            },
+            current_version_no: {
+              type: "integer",
+              description: "当前页面版本号（仅 VERSION_CONFLICT 出现）"
+            },
+            current_updated_at: {
+              type: "string",
+              format: "date-time",
+              description: "当前页面更新时间（仅 VERSION_CONFLICT 出现）"
+            }
+          }
+        },
+        TokenMeResponse: {
+          type: "object",
+          required: ["user", "token", "spaces"],
+          properties: {
+            user: {
+              type: "object",
+              required: [
+                "id",
+                "username",
+                "kind",
+                "role",
+                "owner_user_id",
+                "owner_username"
+              ],
+              properties: {
+                id: { type: "integer", description: "操作身份用户 ID" },
+                username: { type: "string", description: "操作身份用户名" },
+                kind: {
+                  type: "string",
+                  enum: ["human", "agent"],
+                  description: "账号类型"
+                },
+                role: {
+                  type: "string",
+                  enum: ["admin", "user"],
+                  description: "站点角色"
+                },
+                owner_user_id: {
+                  type: ["integer", "null"],
+                  description: "Agent 归属人类用户 ID（人类账号为 null）"
+                },
+                owner_username: {
+                  type: ["string", "null"],
+                  description: "Agent 归属人类用户名（人类账号为 null）"
+                }
+              }
+            },
+            token: {
+              type: "object",
+              required: ["id", "kind", "name", "space_ids"],
+              properties: {
+                id: { type: "integer", description: "令牌 ID" },
+                kind: {
+                  type: "string",
+                  enum: ["read", "write"],
+                  description: "令牌类型（只读或读写）"
+                },
+                name: { type: "string", description: "令牌名称" },
+                space_ids: {
+                  oneOf: [
+                    { type: "null" },
+                    { type: "array", items: { type: "integer" } }
+                  ],
+                  description: "令牌限定的空间 ID 列表（null 表示不限制）"
+                }
+              }
+            },
+            spaces: {
+              type: "array",
+              items: {
+                type: "object",
+                required: ["id", "name", "slug", "role"],
+                properties: {
+                  id: { type: "integer", description: "空间 ID" },
+                  name: { type: "string", description: "空间名称" },
+                  slug: { type: "string", description: "空间短链标识" },
+                  role: {
+                    type: "string",
+                    enum: ["admin", "editor", "viewer"],
+                    description: "操作身份在该空间的有效角色"
+                  }
+                }
+              }
             }
           }
         },
@@ -125,9 +210,10 @@ export function buildOpenApiSpec(version: string): Record<string, unknown> {
         },
         SearchItemDto: {
           type: "object",
-          required: ["id", "title", "snippet", "updated_at"],
+          required: ["id", "space_id", "title", "snippet", "updated_at"],
           properties: {
             id: { type: "integer", description: "页面 ID" },
+            space_id: { type: "integer", description: "所属空间 ID" },
             title: { type: "string", description: "页面标题" },
             snippet: {
               type: "string",
@@ -148,6 +234,9 @@ export function buildOpenApiSpec(version: string): Record<string, unknown> {
             "parent_id",
             "space_id",
             "sort_order",
+            "version_no",
+            "markdown_writable",
+            "rich_node_types",
             "created_at",
             "updated_at"
           ],
@@ -157,6 +246,20 @@ export function buildOpenApiSpec(version: string): Record<string, unknown> {
             parent_id: { type: ["integer", "null"], description: "父页面 ID" },
             space_id: { type: "integer", description: "所属空间 ID" },
             sort_order: { type: "integer", description: "同级排序序号" },
+            version_no: {
+              type: "integer",
+              description: "当前页面版本号（与 MCP 对齐，可用于乐观锁）"
+            },
+            markdown_writable: {
+              type: "boolean",
+              description: "是否可无损按 Markdown 整篇覆盖；含富节点时为 false"
+            },
+            rich_node_types: {
+              type: "array",
+              items: { type: "string" },
+              description:
+                "页面包含的富节点/富属性类型列表（纯 Markdown 安全页面为空数组）"
+            },
             created_at: {
               type: "string",
               format: "date-time",
@@ -172,9 +275,70 @@ export function buildOpenApiSpec(version: string): Record<string, unknown> {
               description: "派生纯文本 Markdown（format!=json 时包含）"
             },
             content_json: {
-              type: "object",
-              description: "TipTap/ProseMirror 文档结构（format=json 时包含）"
+              type: "string",
+              description:
+                "TipTap/ProseMirror JSON 字符串（format=json 时包含）"
             }
+          }
+        },
+        ReadCommentItemDto: {
+          type: "object",
+          required: [
+            "id",
+            "parent_id",
+            "author_id",
+            "author_name",
+            "is_agent",
+            "owner_name",
+            "via_client_name",
+            "body_markdown",
+            "created_at",
+            "edited_at"
+          ],
+          properties: {
+            id: { type: "integer", description: "评论 ID" },
+            parent_id: {
+              type: ["integer", "null"],
+              description: "父评论 ID（顶层评论为 null）"
+            },
+            author_id: { type: "integer", description: "作者用户 ID" },
+            author_name: { type: "string", description: "作者用户名" },
+            is_agent: { type: "boolean", description: "作者是否为 Agent 账号" },
+            owner_name: {
+              type: ["string", "null"],
+              description: "Agent 归属人类用户名"
+            },
+            via_client_name: {
+              type: ["string", "null"],
+              description: "通过 MCP 客户端发表时的客户端名称"
+            },
+            body_markdown: {
+              type: "string",
+              description: "评论 Markdown 原文"
+            },
+            created_at: {
+              type: "string",
+              format: "date-time",
+              description: "发表时间"
+            },
+            edited_at: {
+              type: ["string", "null"],
+              format: "date-time",
+              description: "最近编辑时间"
+            }
+          }
+        },
+        ReadCommentsResponse: {
+          type: "object",
+          required: ["comments", "limit", "offset", "has_more"],
+          properties: {
+            comments: {
+              type: "array",
+              items: { $ref: "#/components/schemas/ReadCommentItemDto" }
+            },
+            limit: { type: "integer", description: "本页条数上限" },
+            offset: { type: "integer", description: "分页偏移量" },
+            has_more: { type: "boolean", description: "是否还有下一页" }
           }
         },
         PageMetaResponse: {
@@ -185,6 +349,7 @@ export function buildOpenApiSpec(version: string): Record<string, unknown> {
             "parent_id",
             "sort_order",
             "title",
+            "version_no",
             "updated_at"
           ],
           properties: {
@@ -193,6 +358,7 @@ export function buildOpenApiSpec(version: string): Record<string, unknown> {
             parent_id: { type: ["integer", "null"], description: "父页面 ID" },
             sort_order: { type: "integer", description: "同级排序序号" },
             title: { type: "string", description: "页面标题" },
+            version_no: { type: "integer", description: "最新版本号" },
             updated_at: {
               type: "string",
               format: "date-time",
@@ -227,16 +393,61 @@ export function buildOpenApiSpec(version: string): Record<string, unknown> {
               description:
                 "TipTap JSON 对象或 JSON 字符串（可选，title 与 content_json 至少传一项）",
               oneOf: [{ type: "object" }, { type: "string" }]
+            },
+            expected_version_no: {
+              type: "integer",
+              minimum: 1,
+              description:
+                "可选乐观锁期望版本号；不匹配返回 409 VERSION_CONFLICT"
+            },
+            expected_updated_at: {
+              type: "string",
+              format: "date-time",
+              description:
+                "可选乐观锁期望更新时间；不匹配返回 409 VERSION_CONFLICT"
+            }
+          }
+        },
+        AppendPageRequest: {
+          type: "object",
+          properties: {
+            markdown: {
+              type: "string",
+              description:
+                "追加到文末的 Markdown 内容（与 content_json 二选一）"
+            },
+            content_json: {
+              description:
+                "追加到文末的 TipTap 块节点、节点数组或 doc（对象或 JSON 字符串，与 markdown 二选一）"
+            },
+            expected_version_no: {
+              type: "integer",
+              minimum: 1,
+              description: "可选乐观锁期望版本号"
+            },
+            expected_updated_at: {
+              type: "string",
+              format: "date-time",
+              description: "可选乐观锁期望更新时间"
             }
           }
         },
         CreateSpaceRequest: {
           type: "object",
-          required: ["title"],
           properties: {
+            name: {
+              type: "string",
+              description:
+                "空间名称（1–64 字符，不含控制字符；与 title 别名等价）"
+            },
             title: {
               type: "string",
-              description: "空间名称（1–64 字符，不含控制字符）"
+              description: "空间名称（与 name 等价，至少提供其一）"
+            },
+            slug: {
+              type: "string",
+              description:
+                "可选自定义空间 slug（1–48 位小写字母、数字与连字符）；冲突回 409，省略由服务端自动生成"
             },
             description: {
               type: "string",
@@ -246,14 +457,15 @@ export function buildOpenApiSpec(version: string): Record<string, unknown> {
         },
         SpaceMetaResponse: {
           type: "object",
-          required: ["id", "slug", "title"],
+          required: ["id", "slug", "title", "name"],
           properties: {
             id: { type: "integer", description: "空间 ID" },
             slug: {
               type: "string",
-              description: "空间唯一标识符（由服务端自动生成）"
+              description: "空间唯一标识符"
             },
-            title: { type: "string", description: "空间名称" }
+            title: { type: "string", description: "空间名称（向后兼容字段）" },
+            name: { type: "string", description: "空间名称" }
           }
         },
         MovePageRequest: {
@@ -272,6 +484,128 @@ export function buildOpenApiSpec(version: string): Record<string, unknown> {
             space_id: {
               type: "integer",
               description: "目标空间 ID（跨空间移动时传入，缺省为当前空间）"
+            },
+            expected_version_no: {
+              type: "integer",
+              minimum: 1,
+              description: "可选乐观锁期望版本号"
+            },
+            expected_updated_at: {
+              type: "string",
+              format: "date-time",
+              description: "可选乐观锁期望更新时间"
+            }
+          }
+        },
+        MovePageResponse: {
+          type: "object",
+          required: [
+            "success",
+            "id",
+            "space_id",
+            "parent_id",
+            "sort_order",
+            "updated_at"
+          ],
+          properties: {
+            success: { type: "boolean", enum: [true] },
+            id: { type: "integer", description: "页面 ID" },
+            space_id: { type: "integer", description: "移动后的所属空间 ID" },
+            parent_id: {
+              type: ["integer", "null"],
+              description: "移动后的父页面 ID"
+            },
+            sort_order: { type: "integer", description: "移动后的同级序号" },
+            updated_at: {
+              type: "string",
+              format: "date-time",
+              description: "更新时间"
+            }
+          }
+        },
+        BatchMoveRequest: {
+          type: "object",
+          required: ["items"],
+          properties: {
+            items: {
+              type: "array",
+              minItems: 1,
+              maxItems: 100,
+              items: {
+                type: "object",
+                required: ["id", "parent_id", "index"],
+                properties: {
+                  id: { type: "integer", description: "页面 ID" },
+                  parent_id: {
+                    type: ["integer", "null"],
+                    description: "目标父页面 ID，根级为 null"
+                  },
+                  index: {
+                    type: "integer",
+                    minimum: 0,
+                    description: "目标同级序号"
+                  },
+                  space_id: {
+                    type: "integer",
+                    description: "目标空间 ID（可选）"
+                  }
+                }
+              }
+            }
+          }
+        },
+        BatchMoveResponse: {
+          type: "object",
+          required: ["results"],
+          properties: {
+            results: {
+              type: "array",
+              items: {
+                type: "object",
+                required: ["id", "ok"],
+                properties: {
+                  id: { type: "integer" },
+                  ok: { type: "boolean" },
+                  space_id: { type: "integer" },
+                  parent_id: { type: ["integer", "null"] },
+                  sort_order: { type: "integer" },
+                  updated_at: { type: "string", format: "date-time" },
+                  status: { type: "integer" },
+                  error: { type: "string" },
+                  code: { type: "string" }
+                }
+              }
+            }
+          }
+        },
+        BatchDeleteRequest: {
+          type: "object",
+          required: ["ids"],
+          properties: {
+            ids: {
+              type: "array",
+              minItems: 1,
+              maxItems: 100,
+              items: { type: "integer" }
+            }
+          }
+        },
+        BatchDeleteResponse: {
+          type: "object",
+          required: ["results"],
+          properties: {
+            results: {
+              type: "array",
+              items: {
+                type: "object",
+                required: ["id", "ok"],
+                properties: {
+                  id: { type: "integer" },
+                  ok: { type: "boolean" },
+                  status: { type: "integer" },
+                  error: { type: "string" }
+                }
+              }
             }
           }
         },
@@ -437,6 +771,32 @@ export function buildOpenApiSpec(version: string): Record<string, unknown> {
           }
         }
       },
+      "/api/read/me": {
+        get: {
+          summary: "查询令牌身份与空间权限",
+          description:
+            "返回当前令牌的操作身份（含 Agent 归属）、令牌类型与范围，以及所有有效可见空间与各自角色。",
+          security: [{ ReadTokenAuth: [] }, { WriteTokenAuth: [] }],
+          responses: {
+            "200": {
+              description: "令牌身份与权限信息",
+              content: {
+                "application/json": {
+                  schema: { $ref: "#/components/schemas/TokenMeResponse" }
+                }
+              }
+            },
+            "401": {
+              description: "未携带合法令牌",
+              content: {
+                "application/json": {
+                  schema: { $ref: "#/components/schemas/ErrorResponse" }
+                }
+              }
+            }
+          }
+        }
+      },
       "/api/read/spaces": {
         get: {
           summary: "获取只读令牌可见空间列表",
@@ -467,7 +827,7 @@ export function buildOpenApiSpec(version: string): Record<string, unknown> {
         get: {
           summary: "获取页面树",
           description:
-            "按扁平列表形式返回未删除页面。可通过 parent_id 自行组装树形层级。",
+            "按扁平列表形式返回未删除页面。支持按 space_id、parent_id 子树与 updated_after 增量过滤。",
           security: [{ ReadTokenAuth: [] }, { WriteTokenAuth: [] }],
           parameters: [
             {
@@ -477,6 +837,21 @@ export function buildOpenApiSpec(version: string): Record<string, unknown> {
               schema: { type: "integer" },
               description:
                 "指定空间 ID。省略时按令牌授权范围包含的所有可见空间聚合"
+            },
+            {
+              name: "parent_id",
+              in: "query",
+              required: false,
+              schema: { type: "integer" },
+              description: "限定返回该父页面下的全部未删后代子树"
+            },
+            {
+              name: "updated_after",
+              in: "query",
+              required: false,
+              schema: { type: "string", format: "date-time" },
+              description:
+                "仅返回 updated_at 晚于该 ISO 8601 时间的页面（增量拉取）"
             }
           ],
           responses: {
@@ -488,6 +863,14 @@ export function buildOpenApiSpec(version: string): Record<string, unknown> {
                     type: "array",
                     items: { $ref: "#/components/schemas/TreeItemDto" }
                   }
+                }
+              }
+            },
+            "400": {
+              description: "查询参数不合法",
+              content: {
+                "application/json": {
+                  schema: { $ref: "#/components/schemas/ErrorResponse" }
                 }
               }
             },
@@ -506,7 +889,7 @@ export function buildOpenApiSpec(version: string): Record<string, unknown> {
         get: {
           summary: "全文检索页面",
           description:
-            "在令牌可见范围内对页面标题与正文执行 FTS5 全文检索，返回相关度排序的结果及高亮摘要。",
+            "在令牌可见范围内对页面标题与正文执行 FTS5 全文检索，返回相关度排序的结果及摘要。支持 space_id 过滤与 limit/offset 分页，响应头 X-Has-More / X-Limit / X-Offset 返回分页状态。",
           security: [{ ReadTokenAuth: [] }, { WriteTokenAuth: [] }],
           parameters: [
             {
@@ -522,17 +905,40 @@ export function buildOpenApiSpec(version: string): Record<string, unknown> {
               required: false,
               schema: { type: "integer" },
               description: "限定空间 ID"
+            },
+            {
+              name: "limit",
+              in: "query",
+              required: false,
+              schema: { type: "integer", minimum: 1, maximum: 50, default: 20 },
+              description: "每页返回条数（1–50，默认 20）"
+            },
+            {
+              name: "offset",
+              in: "query",
+              required: false,
+              schema: { type: "integer", minimum: 0, default: 0 },
+              description: "分页偏移量（默认 0）"
             }
           ],
           responses: {
             "200": {
-              description: "搜索命中项列表",
+              description:
+                "搜索命中项列表（响应头带 X-Has-More / X-Limit / X-Offset）",
               content: {
                 "application/json": {
                   schema: {
                     type: "array",
                     items: { $ref: "#/components/schemas/SearchItemDto" }
                   }
+                }
+              }
+            },
+            "400": {
+              description: "查询参数不合法",
+              content: {
+                "application/json": {
+                  schema: { $ref: "#/components/schemas/ErrorResponse" }
                 }
               }
             },
@@ -575,6 +981,76 @@ export function buildOpenApiSpec(version: string): Record<string, unknown> {
               content: {
                 "application/json": {
                   schema: { $ref: "#/components/schemas/PageReadResponse" }
+                }
+              }
+            },
+            "401": {
+              description: "未携带合法令牌",
+              content: {
+                "application/json": {
+                  schema: { $ref: "#/components/schemas/ErrorResponse" }
+                }
+              }
+            },
+            "404": {
+              description: "页面不存在、已删除或无权访问",
+              content: {
+                "application/json": {
+                  schema: { $ref: "#/components/schemas/ErrorResponse" }
+                }
+              }
+            }
+          }
+        }
+      },
+      "/api/read/pages/{id}/comments": {
+        get: {
+          summary: "获取页面评论列表",
+          description:
+            "按时间升序分页返回指定页面的未删除评论（与 MCP list_comments 对齐）。",
+          security: [{ ReadTokenAuth: [] }, { WriteTokenAuth: [] }],
+          parameters: [
+            {
+              name: "id",
+              in: "path",
+              required: true,
+              schema: { type: "integer" },
+              description: "页面十进制正整数 ID"
+            },
+            {
+              name: "limit",
+              in: "query",
+              required: false,
+              schema: {
+                type: "integer",
+                minimum: 1,
+                maximum: 200,
+                default: 50
+              },
+              description: "每页条数（1–200，默认 50）"
+            },
+            {
+              name: "offset",
+              in: "query",
+              required: false,
+              schema: { type: "integer", minimum: 0, default: 0 },
+              description: "分页偏移量（默认 0）"
+            }
+          ],
+          responses: {
+            "200": {
+              description: "评论分页列表",
+              content: {
+                "application/json": {
+                  schema: { $ref: "#/components/schemas/ReadCommentsResponse" }
+                }
+              }
+            },
+            "400": {
+              description: "分页参数不合法",
+              content: {
+                "application/json": {
+                  schema: { $ref: "#/components/schemas/ErrorResponse" }
                 }
               }
             },
@@ -768,11 +1244,95 @@ export function buildOpenApiSpec(version: string): Record<string, unknown> {
           }
         }
       },
+      "/api/write/pages/batch-move": {
+        post: {
+          summary: "批量移动页面",
+          description:
+            "按提交顺序批量移动最多 100 个页面（支持跨空间移动）；部分失败不回滚已成功项，逐项返回结果。",
+          security: [{ WriteTokenAuth: [] }],
+          requestBody: {
+            required: true,
+            content: {
+              "application/json": {
+                schema: { $ref: "#/components/schemas/BatchMoveRequest" }
+              }
+            }
+          },
+          responses: {
+            "200": {
+              description: "逐项移动结果",
+              content: {
+                "application/json": {
+                  schema: { $ref: "#/components/schemas/BatchMoveResponse" }
+                }
+              }
+            },
+            "400": {
+              description: "请求体不合法或超过单批 100 条上限",
+              content: {
+                "application/json": {
+                  schema: { $ref: "#/components/schemas/ErrorResponse" }
+                }
+              }
+            },
+            "401": {
+              description: "未携带合法写令牌",
+              content: {
+                "application/json": {
+                  schema: { $ref: "#/components/schemas/ErrorResponse" }
+                }
+              }
+            }
+          }
+        }
+      },
+      "/api/write/pages/batch-delete": {
+        post: {
+          summary: "批量软删除页面",
+          description:
+            "按提交顺序批量软删除最多 100 个页面及其子树；部分失败不回滚已成功项，逐项返回结果。",
+          security: [{ WriteTokenAuth: [] }],
+          requestBody: {
+            required: true,
+            content: {
+              "application/json": {
+                schema: { $ref: "#/components/schemas/BatchDeleteRequest" }
+              }
+            }
+          },
+          responses: {
+            "200": {
+              description: "逐项删除结果",
+              content: {
+                "application/json": {
+                  schema: { $ref: "#/components/schemas/BatchDeleteResponse" }
+                }
+              }
+            },
+            "400": {
+              description: "请求体不合法或超过单批 100 条上限",
+              content: {
+                "application/json": {
+                  schema: { $ref: "#/components/schemas/ErrorResponse" }
+                }
+              }
+            },
+            "401": {
+              description: "未携带合法写令牌",
+              content: {
+                "application/json": {
+                  schema: { $ref: "#/components/schemas/ErrorResponse" }
+                }
+              }
+            }
+          }
+        }
+      },
       "/api/write/pages/{id}": {
         put: {
           summary: "修改页面",
           description:
-            "更新页面正文或重命名。只传 content_json 时自动沿用现有标题。",
+            "更新页面正文或重命名。支持可选 expected_version_no / expected_updated_at 乐观锁；纯改名同样写入版本记录并递增 version_no。",
           security: [{ WriteTokenAuth: [] }],
           parameters: [
             {
@@ -793,7 +1353,7 @@ export function buildOpenApiSpec(version: string): Record<string, unknown> {
           },
           responses: {
             "200": {
-              description: "修改成功，返回更新后的元数据",
+              description: "修改成功，返回更新后的元数据（含 version_no）",
               content: {
                 "application/json": {
                   schema: { $ref: "#/components/schemas/PageMetaResponse" }
@@ -818,6 +1378,14 @@ export function buildOpenApiSpec(version: string): Record<string, unknown> {
             },
             "404": {
               description: "页面不存在或无权写入",
+              content: {
+                "application/json": {
+                  schema: { $ref: "#/components/schemas/ErrorResponse" }
+                }
+              }
+            },
+            "409": {
+              description: "版本冲突（VERSION_CONFLICT，携带当前版本信息）",
               content: {
                 "application/json": {
                   schema: { $ref: "#/components/schemas/ErrorResponse" }
@@ -875,11 +1443,86 @@ export function buildOpenApiSpec(version: string): Record<string, unknown> {
           }
         }
       },
+      "/api/write/pages/{id}/append": {
+        post: {
+          summary: "文末追加内容",
+          description:
+            "向页面末尾追加 Markdown 或 TipTap content_json 片段，不触碰既有节点（含 excalidraw / htmlEmbed 等富节点页面亦可安全追加）。支持乐观锁 expected_version_no / expected_updated_at。",
+          security: [{ WriteTokenAuth: [] }],
+          parameters: [
+            {
+              name: "id",
+              in: "path",
+              required: true,
+              schema: { type: "integer" },
+              description: "页面 ID"
+            }
+          ],
+          requestBody: {
+            required: true,
+            content: {
+              "application/json": {
+                schema: { $ref: "#/components/schemas/AppendPageRequest" }
+              }
+            }
+          },
+          responses: {
+            "200": {
+              description: "追加成功，返回更新后的元数据（含新 version_no）",
+              content: {
+                "application/json": {
+                  schema: { $ref: "#/components/schemas/PageMetaResponse" }
+                }
+              }
+            },
+            "400": {
+              description: "参数校验失败",
+              content: {
+                "application/json": {
+                  schema: { $ref: "#/components/schemas/ErrorResponse" }
+                }
+              }
+            },
+            "401": {
+              description: "未携带合法写令牌",
+              content: {
+                "application/json": {
+                  schema: { $ref: "#/components/schemas/ErrorResponse" }
+                }
+              }
+            },
+            "404": {
+              description: "页面不存在或无权写入",
+              content: {
+                "application/json": {
+                  schema: { $ref: "#/components/schemas/ErrorResponse" }
+                }
+              }
+            },
+            "409": {
+              description: "版本冲突（VERSION_CONFLICT）",
+              content: {
+                "application/json": {
+                  schema: { $ref: "#/components/schemas/ErrorResponse" }
+                }
+              }
+            },
+            "413": {
+              description: "正文体积超限（PAYLOAD_TOO_LARGE）",
+              content: {
+                "application/json": {
+                  schema: { $ref: "#/components/schemas/ErrorResponse" }
+                }
+              }
+            }
+          }
+        }
+      },
       "/api/write/pages/{id}/move": {
         post: {
           summary: "移动页面",
           description:
-            "更改父页面或调整同级序号，支持跨空间移动（要求源与目标空间均有写权限）。",
+            "更改父页面或调整同级序号，支持跨空间移动（要求源与目标空间均有写权限，无权限返回 404 不泄露存在性）。支持可选乐观锁 expected_version_no / expected_updated_at。",
           security: [{ WriteTokenAuth: [] }],
           parameters: [
             {
@@ -900,10 +1543,10 @@ export function buildOpenApiSpec(version: string): Record<string, unknown> {
           },
           responses: {
             "200": {
-              description: "移动成功",
+              description: "移动成功，返回更新后的位置信息",
               content: {
                 "application/json": {
-                  schema: { $ref: "#/components/schemas/SuccessResponse" }
+                  schema: { $ref: "#/components/schemas/MovePageResponse" }
                 }
               }
             },
@@ -933,7 +1576,7 @@ export function buildOpenApiSpec(version: string): Record<string, unknown> {
             },
             "409": {
               description:
-                "结构冲突（PARENT_DELETED、SPACE_MISMATCH 或 PAGE_MOVE_CYCLE）",
+                "结构冲突（PARENT_DELETED、SPACE_MISMATCH、PAGE_MOVE_CYCLE 或 VERSION_CONFLICT）",
               content: {
                 "application/json": {
                   schema: { $ref: "#/components/schemas/ErrorResponse" }

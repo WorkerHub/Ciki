@@ -1045,7 +1045,8 @@ describe("E 验证·数据面回归", () => {
       "sort_order",
       "space_id",
       "title",
-      "updated_at"
+      "updated_at",
+      "version_no"
     ])
     expect(meta).toMatchObject({
       title: "写接口页",
@@ -1086,7 +1087,7 @@ describe("E 验证·数据面回归", () => {
         .sort((a, b) => a - b)
     expect(await versionNos(meta.id)).toEqual([1])
 
-    // 2) 改页（正文）：追加 revision；只改标题不产版本。
+    // 2) 改页（正文）：追加 revision；只改标题同样写入版本记录并递增 version_no（与 MCP 对齐）。
     expectStatus(
       await bearer(env, token, "PUT", `/api/write/pages/${meta.id}`, {
         content_json: docJson("第二版正文")
@@ -1102,7 +1103,7 @@ describe("E 验证·数据面回归", () => {
       200,
       "只改标题"
     )
-    expect(await versionNos(meta.id)).toEqual([1, 2])
+    expect(await versionNos(meta.id)).toEqual([1, 2, 3])
 
     // 3) 移动（换父）
     expectStatus(
@@ -1340,11 +1341,14 @@ describe("E 验证·数据面回归", () => {
       "content_json",
       "created_at",
       "id",
+      "markdown_writable",
       "parent_id",
+      "rich_node_types",
       "sort_order",
       "space_id",
       "title",
-      "updated_at"
+      "updated_at",
+      "version_no"
     ])
     // 字符串入参按原文落库：字节级相等才算保真。
     expect(detail.content_json).toBe(RICH_DOC)

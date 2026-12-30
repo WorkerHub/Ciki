@@ -25,7 +25,7 @@ const TREE_KEYS = [
   "title",
   "updated_at"
 ]
-const SEARCH_KEYS = ["id", "snippet", "title", "updated_at"]
+const SEARCH_KEYS = ["id", "snippet", "space_id", "title", "updated_at"]
 
 const PNG = new Uint8Array([
   0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 0x49,
@@ -348,12 +348,18 @@ describe("只读接口：pages/:id", () => {
       "created_at",
       "id",
       "markdown",
+      "markdown_writable",
       "parent_id",
+      "rich_node_types",
       "sort_order",
       "space_id",
       "title",
-      "updated_at"
+      "updated_at",
+      "version_no"
     ])
+    expect(markdownBody.version_no).toBe(1)
+    expect(markdownBody.markdown_writable).toBe(true)
+    expect(markdownBody.rich_node_types).toEqual([])
     expect(markdownBody.markdown).toBe("接口正文")
     expect(markdownBody.title).toBe("接口页")
     const row = db.db
@@ -375,12 +381,18 @@ describe("只读接口：pages/:id", () => {
       "content_json",
       "created_at",
       "id",
+      "markdown_writable",
       "parent_id",
+      "rich_node_types",
       "sort_order",
       "space_id",
       "title",
-      "updated_at"
+      "updated_at",
+      "version_no"
     ])
+    expect(jsonBody.version_no).toBe(1)
+    expect(jsonBody.markdown_writable).toBe(true)
+    expect(jsonBody.rich_node_types).toEqual([])
     expect(jsonBody.space_id).toBe(row.space_id)
     expect(jsonBody.sort_order).toBe(row.sort_order)
     expect(jsonBody.markdown).toBeUndefined()
