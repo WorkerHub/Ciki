@@ -38,6 +38,22 @@ describe("lowlight 语言包拆分与按需加载", () => {
     expect(lowlight.registered("kotlin")).toBe(true)
   })
 
+  it("支持按需加载 Scala 语言包（含大小写归一化）并产生高亮 token", async () => {
+    expect(lowlight.registered("scala")).toBe(false)
+    const loaded = await loadLanguage("Scala")
+    expect(loaded).toBe(true)
+    expect(lowlight.registered("scala")).toBe(true)
+
+    const code = 'object Main { def run(x: Int): String = s"v=$x" }'
+    const lowerTree = lowlight.highlight("scala", code)
+    expect(lowerTree.type).toBe("root")
+    expect(lowerTree.children.length).toBeGreaterThan(0)
+
+    const upperTree = lowlight.highlight("Scala", code)
+    expect(upperTree.type).toBe("root")
+    expect(upperTree.children.length).toBeGreaterThan(0)
+  })
+
   it("未知或非法语言安全降级：返回 false，highlight 降级为空结果，不抛错", async () => {
     const loaded = await loadLanguage("totally_unknown_lang_xyz")
     expect(loaded).toBe(false)

@@ -69,9 +69,10 @@ export function CodeBlockView({
   const toggleLabelId = useId()
 
   useEffect(() => {
-    if (!language || lowlight.registered(language)) return
+    const normalized = language.toLowerCase().trim()
+    if (!normalized || lowlight.registered(normalized)) return
     let cancelled = false
-    void loadLanguage(language).then((success) => {
+    void loadLanguage(normalized).then((success) => {
       if (success && !cancelled && editor && !editor.isDestroyed) {
         editor.view.dispatch(editor.state.tr.setMeta("lowlight", true))
       }

@@ -71,6 +71,7 @@ const DYNAMIC_LOADERS: Record<string, () => Promise<{ default: any }>> = {
   r: () => import("highlight.js/lib/languages/r"),
   ruby: () => import("highlight.js/lib/languages/ruby"),
   rust: () => import("highlight.js/lib/languages/rust"),
+  scala: () => import("highlight.js/lib/languages/scala"),
   scss: () => import("highlight.js/lib/languages/scss"),
   swift: () => import("highlight.js/lib/languages/swift"),
   vbnet: () => import("highlight.js/lib/languages/vbnet"),
@@ -129,8 +130,9 @@ export async function loadLanguage(
 const rawHighlight = lowlight.highlight.bind(lowlight)
 lowlight.highlight = (lang: string, code: string) => {
   try {
-    if (lowlight.registered(lang)) {
-      return rawHighlight(lang, code)
+    const normalized = lang.toLowerCase().trim()
+    if (lowlight.registered(normalized)) {
+      return rawHighlight(normalized, code)
     }
   } catch {
     // 捕获任意内部解析异常
