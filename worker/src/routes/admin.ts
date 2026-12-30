@@ -1,5 +1,5 @@
 /**
- * 管理面：用户管理（含审批）、系统设置、数据库维护迁移。
+ * 管理面：用户管理（含审批）、系统设置、存储统计与 R2 清理（数据库迁移由 deploy.yml 自动调用 `/api/setup` 执行）。
  * 整个路由由 index.ts 的会话守卫 + 本文件的 adminMiddleware 保护。
  */
 import { Hono } from "hono"
@@ -1033,7 +1033,7 @@ adminRoutes.post("/r2-cleanup/all", async (c) => {
 })
 
 /**
- * 「数据库维护」页的数据源：最近一轮真实运行（dry_run / skipped 不算）+ 运行态。
+ * 「系统管理 → 其他」页的清理数据源：最近一轮真实运行（dry_run / skipped 不算）+ 运行态。
  * `running` 读 `system_settings` 的清理锁行、按同一 TTL 判占用是否仍有效（过期锁
  * 不算在跑），前端据此禁用触发按钮并显示「清理进行中」。形状对前端冻结。
  */
@@ -1059,7 +1059,7 @@ adminRoutes.get("/r2-cleanup", async (c) => {
 })
 
 /**
- * 「系统管理 → 数据库维护」的体积与页数数据源（展示归前端单 B）。
+ * 「系统管理 → 其他」页的体积与页数数据源（展示归前端单 B）。
  *
  * 页数、回收站页数、版本数、空间数、用户数都从 D1 现算；D1 体积走 Cloudflare
  * D1 REST API 的 `file_size`（见 src/core/d1-size.ts）——D1 运行时拒绝

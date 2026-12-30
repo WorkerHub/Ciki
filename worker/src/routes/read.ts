@@ -46,6 +46,10 @@ import {
 } from "../core/token-scope"
 import { makeSnippet, toMatchQuery } from "../lib/fts"
 import { parseId } from "../lib/http"
+import {
+  PREVIEW_CONTENT_SECURITY_POLICY,
+  renderPagePreviewHtml
+} from "../lib/page-preview"
 import { inspectRichNodes } from "../lib/rich-nodes"
 import { toPlainText } from "../lib/sanitize"
 import { derivePageMarkdown } from "../lib/tiptap-markdown"
@@ -715,6 +719,54 @@ readRoutes.get("/changes", async (c) => {
     limit: paging.limit,
     offset: decodedCursor ? 0 : paging.offset,
     has_more: result.hasMore
+  })
+})
+
+/**
+ * GET /api/read/pages/:id/preview：页面渲染预览 HTML（R16，仅 API 侧）。
+ *
+ * - 返回内联样式的自包含 HTML，表格与图片引用保留原结构，`excalidraw`/`htmlEmbed`
+ *   富节点渲染为标注节点类型的占位块；
+ * - 强制下发严格 `Content-Security-Policy: sandbox`（无 `allow-scripts`）与 `nosniff`，
+ *   防止预览 HTML 被当作站内页面执行；
+ * - 无权限、不存在或已软删页面一律返回 404，不泄露存在性。
+ */
+readRoutes.get("/pages/:id/preview", async (c) => {
+  const prefix = getTablePrefix(c.env)
+  const db = c.env.DB
+  const id = parseId(c.req.param("id"))
+  if (id === null) return c.json({ error: "Page not found" }, 404)
+  const row = await getPageRow(db, prefix, id)
+  if (!row || row.deleted_at) return c.json({ error: "Page not found" }, 404)
+  if (!tokenScopeAllows(c.get("tokenScope"), row.space_id)) {
+    return c.json({ error: "Page not found" }, 404)
+  }
+
+  const role = await resolveSpaceRole(
+    db,
+    prefix,
+    row.space_id,
+    c.get("userId"),
+    c.get("role") === "admin"
+  )
+  if (!role) return c.json({ error: "Page not found" }, 404)
+
+  const html = renderPagePreviewHtml({
+    pageId: row.id,
+    spaceId: row.space_id,
+    title: toPlainText(row.title),
+    contentHtml: row.content_html,
+    updatedAt: row.updated_at
+  })
+
+  return new Response(html, {
+    status: 200,
+    headers: {
+      "Content-Type": "text/html; charset=utf-8",
+      "Content-Security-Policy": PREVIEW_CONTENT_SECURITY_POLICY,
+      "X-Content-Type-Options": "nosniff",
+      "Cache-Control": "no-store"
+    }
   })
 })
 
